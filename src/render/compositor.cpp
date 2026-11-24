@@ -1360,6 +1360,7 @@ void Compositor::DropGlyphGl() {
 
 bool Compositor::LoadImage(const std::string &id, const std::string &file) {
     ++revision_;
+    if (std::getenv("ARTC_LAYER_TRACE")) Log(kLogInfo, "layer-trace: lyc " + id + " file=" + file);
     if (!gl_ready_ || !packs_) return false;
     // Scripts usually omit extensions (:bg/black); the real engine matches
     // packed assets by trying the common image extensions.
@@ -2121,7 +2122,15 @@ void Compositor::Draw() {
     std::function<void(size_t,size_t,size_t,uint32_t,bool,float)> draw_range;
     draw_range=[&](size_t first,size_t last,size_t depth,uint32_t target,bool top_down,float inherited) {
         for(size_t i=first;i<last;) {
-            const auto* l=sorted[i];const auto transform=EffectiveTransform(*l);
+            const auto* l=sorted[i];
+            if (std::getenv("ARTC_LAYER_TRACE") && l->id.find("bg.10.0") != std::string::npos)
+                Log(kLogInfo, "layer-trace: draw " + l->id + " xy=" + std::to_string(l->x) + "," +
+                                  std::to_string(l->y) + " wh=" + std::to_string(l->w) + "x" +
+                                  std::to_string(l->h) + " tex=" + std::to_string(l->tex_w) + "x" +
+                                  std::to_string(l->tex_h) + " alpha=" + std::to_string(l->alpha) +
+                                  " uv=" + std::to_string(l->u0) + "," + std::to_string(l->v0) + "-" +
+                                  std::to_string(l->u1) + "," + std::to_string(l->v1));
+            const auto transform=EffectiveTransform(*l);
             if(!transform.visible || transform.alpha<=0){++i;continue;}
             size_t next=i+1;
             if(l->effect.Active()) {
