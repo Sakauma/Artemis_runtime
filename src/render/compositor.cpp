@@ -21,6 +21,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <set>
 #include <cstdio>
@@ -1420,12 +1421,65 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
         return false;
     }
     int w, h, channels;
+    const auto decode_start = std::chrono::steady_clock::now();
+    const std::string cache_key = resolved.empty() ? file : resolved;
+    const auto cached = image_cache_.find(cache_key);
+    if (cached != image_cache_.end()) {
+        cached->second.stamp = ++image_cache_tick_;
+        uint32_t tex = CreateTexture(cached->second.rgba.data(), cached->second.w, cached->second.h);
+        if (tex) {
+            for (auto &l : layers_) {
+                if (l.id != id) continue;
+                if (l.texture) glDeleteTextures(1, &l.texture);
+                l.texture = tex; l.tex_w = cached->second.w; l.tex_h = cached->second.h;
+                l.content_x = l.content_y = 0; l.glyphs.clear(); l.text.clear();
+                l.source_file = file;
+                l.w = (float)cached->second.w; l.h = (float)cached->second.h;
+                l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
+                Log(kLogDebug, "lyc: cached " + cache_key);
+                return true;
+            }
+            Layer nc; nc.id = id; nc.source_file = file; nc.texture = tex;
+            nc.tex_w = cached->second.w; nc.tex_h = cached->second.h;
+            nc.w = (float)cached->second.w; nc.h = (float)cached->second.h;
+            InvalidateLayerIndex();
+            layers_.push_back(std::move(nc));
+            Log(kLogDebug, "lyc: cached new " + cache_key);
+            return true;
+        }
+    }
     uint8_t *pixels = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &channels, 4);
+    if (std::getenv("ARTC_FRAME_TRACE")) {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - decode_start).count();
+        if (ms >= 8) Log(kLogInfo, "slow-decode: " + std::to_string((long long)ms) + " ms " +
+                                 std::to_string(w) + "x" + std::to_string(h) + " " + file);
+    }
     if (!pixels) {
         Log(kLogWarn, "lyc: decode failed: " + file);
         return false;
     }
     uint32_t tex = CreateTexture(pixels, w, h);
+    {
+        // Cache the decoded RGBA (bounded) for scene revisits.
+        const size_t bytes_rgba = (size_t)w * (size_t)h * 4u;
+        constexpr size_t kBudget = 128u * 1024u * 1024u;
+        if (bytes_rgba > 0 && bytes_rgba <= kBudget) {
+            image_cache_tick_++;
+            while (image_cache_bytes_ + bytes_rgba > kBudget && !image_cache_.empty()) {
+                auto oldest = image_cache_.begin();
+                for (auto it = image_cache_.begin(); it != image_cache_.end(); ++it)
+                    if (it->second.stamp < oldest->second.stamp) oldest = it;
+                image_cache_bytes_ -= oldest->second.rgba.size();
+                image_cache_.erase(oldest);
+            }
+            CachedImage &slot = image_cache_[cache_key];
+            image_cache_bytes_ -= slot.rgba.size();
+            slot.rgba.assign(pixels, pixels + bytes_rgba);
+            slot.w = w; slot.h = h; slot.stamp = image_cache_tick_;
+            image_cache_bytes_ += bytes_rgba;
+        }
+    }
     stbi_image_free(pixels);
 
     // replace or create layer

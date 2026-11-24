@@ -39,6 +39,7 @@
 #include <fcntl.h>
 #include <memory>
 #include <limits>
+#include <chrono>
 #include <mutex>
 #include <numeric>
 #include <set>
@@ -149,6 +150,8 @@ struct Engine {
     int stage_w = 1280, stage_h = 720;
     bool booted = false;
     uint64_t drawn_rev = ~0ull;   // redraw gate: last presented layer revision
+    bool presented = false;        // this tick actually drew + flushed
+    int last_fb_w = 0, last_fb_h = 0;  // drawable size the gate last saw
     bool exit_requested = false;
     int exit_code = 0;
     std::vector<std::string> pending_snapshots;
@@ -353,6 +356,8 @@ struct Engine {
         }
     }
 
+    bool Presented() const { return presented; }
+
     void Present() {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glDisable(GL_SCISSOR_TEST);
@@ -369,6 +374,13 @@ struct Engine {
     }
 
     void Tick(float backing_w, float backing_h, float points_w, float points_h) {
+        presented = false;
+        const int fbw = (int)backing_w, fbh = (int)backing_h;
+        if (fbw != last_fb_w || fbh != last_fb_h) {  // drawable resized: redraw
+            drawn_rev = ~0ull;
+            last_fb_w = fbw;
+            last_fb_h = fbh;
+        }
         fb_w = backing_w;
         fb_h = backing_h;
         pt_w = points_w;
@@ -483,6 +495,7 @@ struct Engine {
                 ctx->compositor().PendingTextMs(now) > 0;
             if (drawn_rev != ctx->compositor().Revision() || animating) {
                 Present();
+                presented = true;
                 drawn_rev = ctx->compositor().Revision();
             }
             if (!pending_snapshots.empty()) {
@@ -630,9 +643,18 @@ NSSize FitStageToScreen(int stage_w, int stage_h) {
     [[self openGLContext] makeCurrentContext];
     const NSRect bounds = [self bounds];
     const NSRect backing = [self convertRectToBacking:bounds];
+    const auto tick_start = std::chrono::steady_clock::now();
     g_engine->Tick((float)backing.size.width, (float)backing.size.height,
                    (float)bounds.size.width, (float)bounds.size.height);
-    [[self openGLContext] flushBuffer];
+    if (std::getenv("ARTC_FRAME_TRACE")) {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - tick_start).count();
+        if (ms >= 40) Log(kLogInfo, "slow-tick: " + std::to_string((long long)ms) + " ms");
+    }
+    // Flush only when the frame was redrawn. Swapping a buffer we did not draw
+    // alternates between two different frames — visible flicker, especially on
+    // text and hover highlights (the redraw gate skips most static frames).
+    if (g_engine->Presented()) [[self openGLContext] flushBuffer];
     if (g_engine->exit_requested) {
         g_engine->FinishAcceptance();
         if (g_exit_at_frame || g_engine->exit_code) {

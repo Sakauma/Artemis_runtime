@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <string_view>
 #include <vector>
 #include <set>
@@ -99,6 +100,18 @@ public:
     // Tag handlers (called from the Lua bridge on the engine thread).
     void SetPackManager(PackManager *packs) { packs_ = packs; }
     void SetSaveDirectory(const std::string& directory) { save_directory_=directory; }
+    // Decoded-image cache: gallery/scene revisits re-issue lyc for the same
+    // file, and a PNG decode costs 13-29 ms (~2-3 per scene change = a visible
+    // hitch). Cached RGBA avoids the repeat decode; first loads still decode.
+    struct CachedImage {
+        std::vector<uint8_t> rgba;
+        int w = 0, h = 0;
+        uint64_t stamp = 0;
+    };
+    std::unordered_map<std::string, CachedImage> image_cache_;
+    size_t image_cache_bytes_ = 0;
+    uint64_t image_cache_tick_ = 0;
+
     // Debug: log every layer's geometry/visibility (host --dump-layers hook).
     void DumpLayers(const char* reason) const;
     // Record the [video] source behind a decoded-frame layer so checkpoints can
