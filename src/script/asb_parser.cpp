@@ -166,6 +166,10 @@ bool AsbRunner::Jump(const std::string &file, const std::string &label) {
         JumpTo(label);
         return true;
     }
+    if (std::getenv("ARTC_STACK_TRACE"))
+        Log(kLogInfo, "stack: jump " + file + ":" + label + " from " + current_file_ +
+                          " pc=" + std::to_string(pc_) + " depth=" +
+                          std::to_string(callstack_.size()));
     std::vector<uint8_t> image;
     if (!packs_->Read(file, image)) {
         Log(kLogError, "asb: script not found in packs: " + file);
@@ -242,6 +246,10 @@ bool AsbRunner::Call(const std::string &file, const std::string &label) {
     const bool push = have_caller && resume < script_.lines.size();
     const uint64_t revision = flow_revision_;
     const size_t depth = callstack_.size();
+    if (std::getenv("ARTC_STACK_TRACE"))
+        Log(kLogInfo, "stack: call " + file + ":" + label + " from " + current_file_ +
+                          " pc=" + std::to_string(pc_) + " depth=" + std::to_string(depth) +
+                          (push ? " push" : " nopush"));
     const bool event_wait_was_valid = event_wait_valid_;
     LuaEngine::WaitState caller_wait{};
     if (push) {
@@ -272,7 +280,25 @@ bool AsbRunner::Call(const std::string &file, const std::string &label) {
 }
 
 bool AsbRunner::Return() {
-    if (callstack_.empty()) return false;
+    if (callstack_.empty()) {
+        // A [return] with nothing to return to is a no-op in the original
+        // kernel; halting here is what stranded the runner after a dialog's
+        // "jump to return" idiom and killed every later click.
+        // A [return] with nothing to return to is a no-op in the original
+        // kernel. Park the runner instead of re-executing the line (which
+        // spins) or halting input; a later jump/call resumes the flow.
+        Log(kLogWarn, "asb: [return] with empty call stack in " + current_file_ +
+                          " (runner parked)");
+        halted_ = true;
+        ++flow_revision_;
+        return true;
+    }
+    if (std::getenv("ARTC_STACK_TRACE")) {
+        const auto &t = callstack_.back();
+        Log(kLogInfo, "stack: return from " + current_file_ + " to " + t.file +
+                          " pc=" + std::to_string(t.pc) + " depth=" +
+                          std::to_string(callstack_.size()));
+    }
     const auto top = callstack_.back();
     callstack_.pop_back();
     // A macro frame carries the attribute scope seeded at the call site.

@@ -14,8 +14,23 @@ namespace artc {
 namespace {constexpr size_t max_bytes=64*1024*1024;}
 std::string SavePath(const std::string& directory,const std::string& file) {
     if(directory.empty()||file.empty())return {};
-    const auto base=std::filesystem::path(directory).lexically_normal();
-    const auto path=(base/std::filesystem::path(file)).lexically_normal();
+    // Resolve symlinks in the base so a chain directory whose savedata/ is a
+    // symlink still matches the absolute slot paths some titles hardcode.
+    std::error_code canon;
+    auto base=std::filesystem::weakly_canonical(std::filesystem::path(directory),canon);
+    if(canon) base=std::filesystem::path(directory).lexically_normal();
+    const std::filesystem::path given(file);
+    if(given.is_absolute()) {
+        // Titles such as HENPRI build slot paths as "<absolute savedata>/x.dat".
+        // Accept them only when they already point inside the save directory.
+        std::error_code canon_file;
+        auto target=std::filesystem::weakly_canonical(given,canon_file);
+        if(canon_file) target=given.lexically_normal();
+        const auto relative=target.lexically_relative(base);
+        if(relative.empty() || relative=="." || *relative.begin()=="..")return {};
+        return target.string();
+    }
+    const auto path=(base/given).lexically_normal();
     const auto relative=path.lexically_relative(base);
     if(relative.empty() || relative=="." || *relative.begin()=="..")return {};
     return path.string();

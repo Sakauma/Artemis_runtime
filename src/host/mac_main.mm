@@ -40,6 +40,7 @@
 #include <memory>
 #include <limits>
 #include <mutex>
+#include <numeric>
 #include <set>
 #include <string>
 #include <vector>
@@ -61,6 +62,22 @@ struct ScriptedTap {
     long long frame = 0;
 };
 std::vector<ScriptedTap> g_scripted_taps;
+// Dev-only scripted keys: `--key VK@frame` presses and releases one Artemis
+// key id at the given frame, so the save/load and quit flows can be replayed
+// without a physical keyboard.
+struct ScriptedKey {
+    int key = 0;
+    long long frame = 0;
+};
+std::vector<ScriptedKey> g_scripted_keys;
+// Dev-only scripted slot load: `--load-slot file.dat@frame` dispatches the
+// game's own [load] tag at that frame, so checkpoint restore can be replayed
+// without walking the save UI.
+struct ScriptedLoad {
+    std::string file;
+    long long frame = 0;
+};
+std::vector<ScriptedLoad> g_scripted_loads;
 long long g_frame_index = 0;
 // Dev-only frame snapshot: --snapshot <out.png>@<frame> writes the composited
 // stage at that frame (full resolution ground truth for local repro).
@@ -385,6 +402,29 @@ struct Engine {
                     ++it;
                 }
             }
+            // Dev-only scripted keys (--key VK@frame): press + release, one-shot.
+            for (auto it = g_scripted_keys.begin(); it != g_scripted_keys.end();) {
+                if (it->frame == g_frame_index) {
+                    Log(kLogInfo, "mac host: scripted key " + std::to_string(it->key) + " @" +
+                                      std::to_string(g_frame_index));
+                    ctx->lua().PushKeyDown(it->key);
+                    ctx->lua().PushKeyUp(it->key);
+                    it = g_scripted_keys.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            // Dev-only scripted slot load (--load-slot file@frame).
+            for (auto it = g_scripted_loads.begin(); it != g_scripted_loads.end();) {
+                if (it->frame == g_frame_index) {
+                    Log(kLogInfo, "mac host: scripted load-slot " + it->file + " @" +
+                                      std::to_string(g_frame_index));
+                    ctx->lua().DispatchTag("load", {{"file", it->file}}, false);
+                    it = g_scripted_loads.erase(it);
+                } else {
+                    ++it;
+                }
+            }
             // Dev-only full-resolution frame snapshots (--snapshot out.png@frame).
             for (auto it = g_snapshot_list.begin(); it != g_snapshot_list.end();) {
                 if (it->frame == g_frame_index) {
@@ -445,19 +485,90 @@ struct Engine {
 
 Engine *g_engine = nullptr;
 
+// Artemis key ids are Windows virtual-key codes (apart from the gamepad range
+// >= 256). The game's own `setonpush` log line is the ground truth: ESC=27,
+// Enter=13, Space=32, Backspace=8, F1..F12=112..123, arrows=37..40, and
+// right/middle mouse are 2 and 4.
 int KeyCodeForEvent(NSEvent *event) {
     switch (event.keyCode) {
-        case 53: return 8;   // Escape -> BS/MWOFF
-        case 51: return 8;   // Delete (backspace)
-        case 36:             // Return
-        case 76: return 13;  // keypad Enter
-        case 123: return 37; // left
-        case 124: return 39; // right
-        case 125: return 40; // down
-        case 126: return 38; // up
-        case 49: return 32;  // space
+        case 53: return 27;   // Escape
+        case 51: return 8;    // Backspace
+        case 117: return 46;  // Forward delete
+        case 36:              // Return
+        case 76: return 13;   // keypad Enter
+        case 48: return 9;    // Tab
+        case 49: return 32;   // Space
+        case 123: return 37;  // left
+        case 124: return 39;  // right
+        case 125: return 40;  // down
+        case 126: return 38;  // up
+        case 115: return 36;  // Home
+        case 119: return 35;  // End
+        case 116: return 33;  // Page up
+        case 121: return 34;  // Page down
+        case 122: return 112; // F1
+        case 120: return 113; // F2
+        case 99: return 114;  // F3
+        case 118: return 115; // F4
+        case 96: return 116;  // F5
+        case 97: return 117;  // F6
+        case 98: return 118;  // F7
+        case 100: return 119; // F8
+        case 101: return 120; // F9
+        case 109: return 121; // F10
+        case 103: return 122; // F11
+        case 111: return 123; // F12
+        default: break;
+    }
+    NSString *chars = [event charactersIgnoringModifiers];
+    if ([chars length] != 1) return 0;
+    const unichar c = [chars characterAtIndex:0];
+    if (c >= 'a' && c <= 'z') return (int)(c - 'a' + 'A');  // VK_A..VK_Z
+    if (c >= 'A' && c <= 'Z') return (int)c;
+    if (c >= '0' && c <= '9') return (int)c;                 // VK_0..VK_9
+    switch (c) {
+        case ' ': return 32;
+        case '\r': return 13;
+        case '\t': return 9;
+        case 0x1b: return 27;
+        case 0x08: return 8;
+        case ';': return 186;  // VK_OEM_1
+        case '=': return 187;  // VK_OEM_PLUS
+        case ',': return 188;  // VK_OEM_COMMA
+        case '-': return 189;  // VK_OEM_MINUS
+        case '.': return 190;  // VK_OEM_PERIOD
+        case '/': return 191;  // VK_OEM_2
+        case '`': return 192;  // VK_OEM_3
+        case '[': return 219;  // VK_OEM_4
+        case '\\': return 220; // VK_OEM_5
+        case ']': return 221;  // VK_OEM_6
+        case '\'': return 222; // VK_OEM_7
         default: return 0;
     }
+}
+
+// The window is created at the stage size, but AppKit constrains an oversized
+// frame to the screen's visible area on show. A clamped frame no longer matches
+// the stage aspect, so the SIDECUT viewport in Present() letterboxes the scene
+// with black bars. Pick the largest stage-aspect content size that actually
+// fits instead: the integer scale keeps the aspect exact and the margin keeps
+// the window clear of the menu bar.
+NSSize FitStageToScreen(int stage_w, int stage_h) {
+    NSScreen *screen = [NSScreen mainScreen];
+    const NSRect visible = screen ? [screen visibleFrame] : NSMakeRect(0, 0, 1920, 1080);
+    const double margin = 16.0;
+    const double max_w = std::max(320.0, visible.size.width - margin);
+    const double max_h = std::max(180.0, visible.size.height - margin);
+    const int g = std::gcd(stage_w, stage_h);
+    const int unit_w = g > 0 ? stage_w / g : stage_w;
+    const int unit_h = g > 0 ? stage_h / g : stage_h;
+    int k = (int)std::min(max_w / unit_w, max_h / unit_h);
+    if (k > (g > 0 ? g : 1)) k = (g > 0 ? g : 1);  // never upscale past 1:1
+    if (k >= 1) return NSMakeSize(unit_w * k, unit_h * k);
+    // Stage larger than the screen: fall back to a fractional downscale.
+    const double s = std::min(max_w / stage_w, max_h / stage_h);
+    return NSMakeSize(std::max(320.0, std::floor(stage_w * s)),
+                      std::max(180.0, std::floor(stage_h * s)));
 }
 
 } // namespace
@@ -523,10 +634,15 @@ int KeyCodeForEvent(NSEvent *event) {
 - (void)otherMouseUp:(NSEvent *)event { if (g_engine) g_engine->Key(4, false); }
 
 - (void)keyDown:(NSEvent *)event {
+    // Cmd chords belong to the menu bar (Cmd+Q, Ctrl+Cmd+F); the engine tracks
+    // key edges itself, so auto-repeat must not look like a new press.
+    if (event.modifierFlags & NSEventModifierFlagCommand) return;
+    if (event.isARepeat) return;
     const int key = KeyCodeForEvent(event);
     if (key > 0 && g_engine) g_engine->Key(key, true);
 }
 - (void)keyUp:(NSEvent *)event {
+    if (event.modifierFlags & NSEventModifierFlagCommand) return;
     const int key = KeyCodeForEvent(event);
     if (key > 0 && g_engine) g_engine->Key(key, false);
 }
@@ -560,7 +676,9 @@ int main(int argc, char **argv) {
             std::fprintf(stderr,
                          "usage: artemis-mac <game-dir|pack.pfs> [--os windows|android]\n"
                          "  [--save-dir path] [--frames N | --exit-at-frame N]\n"
-                         "  [--tap x,y@frame]... [--snapshot out.png@frame]...\n"
+                         "  [--tap x,y@frame]... [--key vk@frame]...\n"
+                         "  [--load-slot file.dat@frame]...\n"
+                         "  [--snapshot out.png@frame]...\n"
                          "Frames are positive, 1-based; exit follows snapshots at frame N.\n"
                          "Bounded runs fail if they exit before N or leave requested snapshots unfinished.\n"
                          "Tap coordinates must be finite and within signed int range.\n"
@@ -578,7 +696,9 @@ int main(int argc, char **argv) {
         for (int i = 2; i < argc; ++i) {
             const std::string option = argv[i];
             if (option != "--os" && option != "--save-dir" && option != "--tap" &&
-                option != "--snapshot" && option != "--frames" && option != "--exit-at-frame")
+                option != "--key" && option != "--load-slot" && option != "--snapshot" &&
+                option != "--frames" &&
+                option != "--exit-at-frame")
                 return bad("unknown option: " + option);
             if (i + 1 >= argc || !*argv[i + 1] || std::strncmp(argv[i + 1], "--", 2) == 0)
                 return bad("missing value for " + option);
@@ -601,6 +721,26 @@ int main(int argc, char **argv) {
                     !ParseCoordinate(value.substr(comma + 1, at - comma - 1), y) ||
                     !ParseFrame(value.substr(at + 1), frame)) return bad("invalid --tap: " + value);
                 g_scripted_taps.push_back({x, y, frame});
+            } else if (option == "--key") {
+                long long frame = 0;
+                int key = 0;
+                const auto at = value.rfind('@');
+                if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
+                    return bad("invalid --key: " + value);
+                const std::string id = value.substr(0, at);
+                const auto parsed = std::from_chars(id.data(), id.data() + id.size(), key);
+                if (parsed.ec != std::errc() || parsed.ptr != id.data() + id.size() || key <= 0)
+                    return bad("invalid --key: " + value);
+                g_scripted_keys.push_back({key, frame});
+            } else if (option == "--load-slot") {
+                long long frame = 0;
+                const auto at = value.rfind('@');
+                if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
+                    return bad("invalid --load-slot: " + value);
+                const std::string slot = value.substr(0, at);
+                if (slot.find('/') != std::string::npos || slot.find('\\') != std::string::npos)
+                    return bad("--load-slot takes a save-dir-relative file: " + value);
+                g_scripted_loads.push_back({slot, frame});
             } else if (option == "--snapshot") {
                 long long frame = 0;
                 const auto at = value.rfind('@');
@@ -624,6 +764,17 @@ int main(int argc, char **argv) {
         for (const auto &snapshot : g_snapshot_list)
             if (g_exit_at_frame && snapshot.frame > g_exit_at_frame) return bad("snapshot is after exit frame");
 
+        // Match the original Windows layout: saves, system.dat and saveg.dat
+        // live in <game>/savedata. Only used when the caller passed no
+        // --save-dir, and only when that directory exists.
+        if (save_dir.empty()) {
+            std::error_code ec;
+            std::error_code kind;
+            const auto game_dir = fs::is_directory(fs::path(game_path), kind)
+                ? fs::path(game_path) : fs::path(game_path).parent_path();
+            const auto candidate = game_dir / "savedata";
+            if (fs::is_directory(candidate, ec)) save_dir = candidate.string();
+        }
         auto engine = std::make_unique<Engine>();
         if (!engine->Open(game_path, os, save_dir)) {
             engine->exit_code = 1;
@@ -634,10 +785,33 @@ int main(int argc, char **argv) {
 
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        // Minimal menu bar: without one the app has no Cmd+Q and no full
+        // screen shortcut, and the game's own exit tag is the only way out.
+        {
+            NSMenu *menubar = [[NSMenu alloc] init];
+            NSMenuItem *app_item = [[NSMenuItem alloc] init];
+            [menubar addItem:app_item];
+            NSMenu *app_menu = [[NSMenu alloc] initWithTitle:@"artemis-compat"];
+            [app_menu addItemWithTitle:@"Quit artemis-compat"
+                                action:@selector(terminate:)
+                         keyEquivalent:@"q"];
+            [app_item setSubmenu:app_menu];
+            NSMenuItem *view_item = [[NSMenuItem alloc] init];
+            [menubar addItem:view_item];
+            NSMenu *view_menu = [[NSMenu alloc] initWithTitle:@"View"];
+            NSMenuItem *full = [view_menu addItemWithTitle:@"Enter Full Screen"
+                                                   action:@selector(toggleFullScreen:)
+                                            keyEquivalent:@"f"];
+            [full setKeyEquivalentModifierMask:(NSEventModifierFlagControl |
+                                                NSEventModifierFlagCommand)];
+            [view_item setSubmenu:view_menu];
+            [NSApp setMainMenu:menubar];
+        }
         ArctAppDelegate *delegate = [[ArctAppDelegate alloc] init];
         [NSApp setDelegate:delegate];
 
-        const NSRect frame = NSMakeRect(0, 0, engine->stage_w, engine->stage_h);
+        const NSSize content = FitStageToScreen(engine->stage_w, engine->stage_h);
+        const NSRect frame = NSMakeRect(0, 0, content.width, content.height);
         NSWindow *window = [[NSWindow alloc]
             initWithContentRect:frame
                       styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -646,6 +820,12 @@ int main(int argc, char **argv) {
                           defer:NO];
         [window setTitle:@"artemis-compat"];
         [window setDelegate:delegate];
+        // Keep the content at the stage aspect so the SIDECUT viewport never
+        // shows black bars on a normal resize (full screen still letterboxes a
+        // non-matching display, which is the correct behaviour there).
+        [window setContentAspectRatio:NSMakeSize(engine->stage_w, engine->stage_h)];
+        [window setContentMinSize:NSMakeSize(
+            320.0, std::max(180.0, 320.0 * engine->stage_h / engine->stage_w))];
 
         NSOpenGLPixelFormatAttribute attrs[] = {
             NSOpenGLPFADoubleBuffer,

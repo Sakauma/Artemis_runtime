@@ -1615,6 +1615,24 @@ void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
         else { Log(kLogInfo, "click: fallback -> advance"); AdvanceByInput(); }
         return;
     }
+    // The framework re-registers save/load slots as mode=enable/disable click
+    // tags (btnstat gating) without the `key` attribute even though the button
+    // definition is keyed; the sibling rollover registration for the same
+    // layer still carries it. Inherit the key so btn_over/btn_click can find
+    // the button (otherwise btn.cursor never resolves and the slot is inert).
+    {
+        bool has_key = false;
+        for (const auto &kv : attrs) if (kv.first == "key") has_key = true;
+        if (!has_key) {
+            std::vector<std::pair<std::string, std::string>> rollover;
+            if (FindLayerEvent(id, "rollover", &rollover))
+                for (const auto &kv : rollover)
+                    if (kv.first == "key" && !kv.second.empty()) {
+                        attrs.emplace_back("key", kv.second);
+                        break;
+                    }
+        }
+    }
     if (!FilterEvent("lyevent", attrs)) return;
     // Button events run above the scenario, which keeps its cursor and wait.
     // A plain click outside an event releases the wait in the branch above.
@@ -1639,6 +1657,11 @@ void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
     //   * otherwise the button only moves the cursor (btn_clickex syncs) and
     //     the action is driven by the CLICK key, which the framework routes
     //     through setonpush_calllua (dialog yes/no, UI key nav, ...).
+    if (getenv("ARTC_CLICK_DEBUG")) {
+        std::string dump;
+        for (const auto &kv : attrs) dump += kv.first + "=" + kv.second + " ";
+        Log(kLogInfo, "click-dbg hover_id='" + hover_id_ + "' id='" + id + "' attrs=[" + dump + "]");
+    }
     std::string exec;
     DoString("local b=btn and btn.cursor; local g=btn and btn.name;"
              "local i=b and g and btn[g] and btn[g].p[b];"
@@ -1649,10 +1672,26 @@ void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
     if (getenv("ARTC_CLICK_DEBUG")) {
         DoString("local b=btn and btn.cursor; local g=btn and btn.name;"
                  "local i=b and g and btn[g] and btn[g].p[b];"
-                 "_artc_dbg='cursor='..tostring(b)..' name='..tostring(g)..' key='..tostring(i and i.key)", "dbg-query");
+                 "local n=0; local keys='';"
+                 "if g and btn[g] and btn[g].p then for k in pairs(btn[g].p) do n=n+1; if n<6 then keys=keys..','..tostring(k) end end end;"
+                 "_artc_dbg='cursor='..tostring(b)..' name='..tostring(g)..' key='..tostring(i and i.key)"
+                 "..' hover='..tostring(_artc_hover)..' id='..tostring(_artc_id)..' np='..tostring(n)..' ['..keys..']'", "dbg-query");
         lua_getglobal(L_, "_artc_dbg");
         Log(kLogInfo, "click-dbg " + std::string(lua_isstring(L_, -1) ? lua_tostring(L_, -1) : "?") +
                           " exec='" + exec + "'");
+        lua_pop(L_, 1);
+    }
+    if (getenv("ARTC_CLICK_DEBUG")) {
+        std::string key_attr;
+        for (const auto &kv : attrs) if (kv.first == "key") key_attr = kv.second;
+        DoString("local ok,g=pcall(get_gamemode,'ui2','" + key_attr + "');"
+                 "local m=(pcall(function() return e:getMousePoint() end));"
+                 "_artc_gm='gm='..tostring(g)..' wait='..tostring(flg and flg.waitflag)"
+                 "..' btnstop='..tostring(flg and flg.btnstop)..' ke='..tostring(flg and flg.keyevent)"
+                 "..' ui='..tostring(flg and flg.ui)..' dlg='..tostring(flg and flg.dlg)", "gm-query");
+        lua_getglobal(L_, "_artc_gm");
+        Log(kLogInfo, "click-dbg key='" + key_attr + "' " +
+                          std::string(lua_isstring(L_, -1) ? lua_tostring(L_, -1) : "?"));
         lua_pop(L_, 1);
     }
     if (!exec.empty()) {
@@ -1676,11 +1715,34 @@ void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
         for (const auto &kv : attrs)
             if (kv.first == "lua" && !kv.second.empty()) self_contained = true;
         Log(kLogInfo, "click: button " + std::string(self_contained ? "handler" : "cursor-sync") +
-                      " path id='" + id + "'" + (self_contained ? "" : " -> onpush key 1"));
+                      " path id='" + id + "'" + (self_contained ? "" : " -> click handler"));
         for (const auto &kv : attrs)     // cursor-sync (function = btn_clickex)
             if (kv.first == "function" && !kv.second.empty())
                 CallEvent(kv.second, attrs, true);
-        if (!self_contained && allow_fallback) FireOnPush(1);  // CLICK key → setonpush_calllua
+        // The lyevent's click= handler is the button action itself: the save
+        // slot grid (no `exec` shortcut in its button definition) dispatches
+        // btn_click here. Only when the layer has no click handler does the
+        // generic CLICK key drive the framework (dialog yes/no, key nav).
+        bool dispatched = false;
+        for (const auto &kv : attrs)
+            if (kv.first == "click" && !kv.second.empty()) {
+                std::vector<std::pair<std::string, std::string>> click_attrs = attrs;
+                for (const auto &a : attrs)
+                    if (a.first == "key") click_attrs.emplace_back("btn", a.second);
+                CallEvent(kv.second, click_attrs, false);
+                dispatched = true;
+            }
+        // A modal yes/no dialog (the framework's dlg stack) also waits on the
+        // CLICK key: the button handler records the choice and the dialog's
+        // wait script advances on key 1. Outside a dialog the handler alone is
+        // the action, so the extra key would just page the text forward.
+        bool in_dialog = false;
+        DoString("_artc_dlg = (flg and flg.dlg) and 1 or 0", "dlg-state");
+        lua_getglobal(L_, "_artc_dlg");
+        in_dialog = lua_isnumber(L_, -1) && lua_tointeger(L_, -1) != 0;
+        lua_pop(L_, 1);
+        if (allow_fallback && (!self_contained || in_dialog) && (!dispatched || in_dialog))
+            FireOnPush(1);
     }
     if (script_runner_) script_runner_->EndEvent(event);
 }
@@ -1868,6 +1930,8 @@ bool LuaEngine::CallEvent(const std::string &fn,
                           const std::vector<std::pair<std::string, std::string>> &param,
                           bool quiet) {
     if (!L_) return false;
+    if (std::getenv("ARTC_LUA_TRACE"))
+        Log(kLogInfo, "lua: call " + fn + " (params=" + std::to_string(param.size()) + ")");
     if (!PushGlobalFn(fn, quiet)) return false;
     lua_getglobal(L_, kBridgeTable);
     lua_newtable(L_);
@@ -2090,7 +2154,53 @@ void LuaEngine::LoadSystemData() {
     VariableBank next;std::vector<uint8_t> bytes;const auto path=SavePath(save_dir_,"system.dat");
     std::string error,source=path;
     if(ReadSaveFile(path,bytes)) {
-        if(!DecodeVariableBank(bytes,false,next)) {Log(kLogError,"save: invalid system bank "+path);return;}
+        // Official Windows builds store the system bank as a native BOWS/BOWX
+        // archive (HENPRI writes BOWX); import it instead of rejecting it, so
+        // the language and options chosen in the original game survive.
+        const bool native=bytes.size()>=4 && (std::memcmp(bytes.data(),"BOWS",4)==0 ||
+                                              std::memcmp(bytes.data(),"BOWX",4)==0);
+        bool decoded=false;
+        bool native_bank=false;
+        if(native) {
+            NativeSave snapshot;
+            if(DecodeNativeSave(bytes,snapshot,error)) {next=std::move(snapshot.variables);decoded=true;native_bank=true;}
+            else {
+                // Artemis 2023 (BOWX) keeps the engine variables in the root
+                // object's field 1; the BOWS nested-bank layout above fails.
+                std::string bank_error;
+                VariableBank bank;
+                if(DecodeNativeSystemBank(bytes,bank,bank_error)) {
+                    // Drop engine-identity keys: they describe the Windows
+                    // runtime that wrote the bank (feature level 11 enables
+                    // NIS/DX11 shaders our GL backend cannot compile).
+                    static const char* kEngineKeys[] = {
+                        "s.windowsversion","s.windowsfeaturelevel","s.builddate",
+                        "s.copyright","s.llp64","s.engineversion","s.minimumsupportversion",
+                        "s.savepath","s.datapath","s.windowstouch","s.overflowed",
+                    };
+                    for(const char* k:kEngineKeys) bank.erase(k);
+                    next=std::move(bank);decoded=true;native_bank=true;
+                    Log(kLogInfo,"save: imported native BOWX system bank");
+                } else Log(kLogError,"save: native system bank rejected: "+error+" / "+bank_error);
+            }
+            // The original engine keeps the game globals (g.config/g.system/
+            // g.script: language, volumes, unlocked content) in saveg.dat.
+            if(decoded) {
+                std::vector<uint8_t> globals_bytes;
+                const auto globals_path=SavePath(save_dir_,"saveg.dat");
+                std::string globals_error;
+                if(!globals_path.empty() && ReadSaveFile(globals_path,globals_bytes)) {
+                    NativeGlobals globals;
+                    if(DecodeNativeGlobals(globals_bytes,globals,globals_error)) {
+                        size_t added=0;
+                        for(auto& kv:globals.variables) if(next.emplace(kv.first,std::move(kv.second)).second) ++added;
+                        Log(kLogInfo,"save: imported native BOWG globals ("+std::to_string(added)+" added)");
+                    } else Log(kLogWarn,"save: native globals rejected: "+globals_error);
+                }
+            }
+        } else decoded=DecodeVariableBank(bytes,false,next);
+        if(!decoded) {Log(kLogError,"save: invalid system bank "+path);return;}
+        Log(kLogInfo,std::string("save: imported ")+(native?"native BOWS/BOWX":"compat")+" system bank "+path);
     } else {
         // Existing compatibility banks are authoritative, including cleared
         // slots/settings. Never merge an old BOWG back over newer progress.
@@ -2156,7 +2266,8 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
     const auto path=SavePath(save_dir_,file);
     std::vector<uint8_t> bytes;
     if(path.empty() || !ReadSaveFile(path,bytes)) {Log(kLogError,"load: cannot read slot "+file);return false;}
-    const bool native=bytes.size()>=4 && std::memcmp(bytes.data(),"BOWS",4)==0;
+    const bool native=bytes.size()>=4 && (std::memcmp(bytes.data(),"BOWS",4)==0 ||
+                                          std::memcmp(bytes.data(),"BOWX",4)==0);
     const bool legacy=bytes.size()>=8 && std::memcmp(bytes.data(),"ARCV",4)==0 && bytes[4]==1;
 
     if(!native && !legacy) {
@@ -2201,6 +2312,11 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
         advance(LoadPhase::SnapshotScene);
         if(compositor_ && !compositor_->RestoreScene(checkpoint.scene,error)) {
             Log(kLogError,"load: scene restore failed: "+error);return false;
+        }
+        // Decoded video layers are pixels, not files: restart them through the
+        // normal video tag so animated overlays survive a load.
+        for(const auto& command:checkpoint.scene) if(command.name=="video") {
+            DispatchTag("video",{command.attrs.begin(),command.attrs.end()});
         }
         if(script_runner_ && !script_runner_->RestoreFlow(checkpoint.flow,error)) {
             Log(kLogError,"load: runner restore failed: "+error);return false;

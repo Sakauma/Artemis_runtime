@@ -1416,6 +1416,17 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
     return true;
 }
 
+void Compositor::SetVideoSource(const std::string& id, const std::string& file, bool loop) {
+    for (auto& l : layers_) if (l.id == id) {
+        l.video_file = file; l.video_loop = loop; l.video_companion = false;
+        ++revision_; return;
+    }
+}
+
+void Compositor::SetVideoCompanion(const std::string& id) {
+    for (auto& l : layers_) if (l.id == id) { l.video_companion = true; ++revision_; return; }
+}
+
 void Compositor::LoadMask(const std::string& file) {
     if(file.empty() || masks_.count(file) || !gl_ready_ || !packs_)return;
     auto& mask=masks_[file];std::vector<uint8_t> bytes;
@@ -2608,6 +2619,8 @@ bool Compositor::BeginTransition(double now_ms, int time_ms, const std::vector<u
     return true;
 }
 void Compositor::Draw() {}
+void Compositor::SetVideoSource(const std::string&, const std::string&, bool) {}
+void Compositor::SetVideoCompanion(const std::string&) {}
 void Compositor::Init(int stage_w, int stage_h) {
     stage_w_ = stage_w;
     stage_h_ = stage_h;
@@ -2711,8 +2724,18 @@ bool Compositor::CaptureScene(std::vector<SavedCommand>& output, std::string& er
             layer.effect.emote_tree || !layer.effect.emote_owner.empty()) {
             return CheckpointError(error, "mesh or E-mote scene state is unsupported");
         }
+        if (layer.video_companion) continue;  // full-screen video layout helper
         if (layer.texture && layer.source_file.empty() && layer.text.empty()) {
-            return CheckpointError(error, "pixel-only scene layer is unsupported");
+            // Decoded [video] layers have no file-backed image of their own:
+            // re-issue the tag so the restored scene restarts the clip.
+            if (layer.video_file.empty()) {
+                return CheckpointError(error, "pixel-only scene layer is unsupported: id=" + layer.id +
+                                              " tex=" + std::to_string(layer.tex_w) + "x" +
+                                              std::to_string(layer.tex_h));
+            }
+            next.push_back({"video", {{"id", layer.id},
+                                      {"file", layer.video_file},
+                                      {"loop", layer.video_loop ? "1" : "0"}}});
         }
         if (!layer.source_file.empty()) {
             next.push_back({"lyc", {{"id", layer.id}, {"file", layer.source_file}}});
@@ -2765,13 +2788,22 @@ bool Compositor::CaptureScene(std::vector<SavedCommand>& output, std::string& er
         }
     }
     for (const auto& tw : tweens_) {
+        // A pending tween whose clock never resolved (infinite delay, inf
+        // start) cannot be replayed faithfully; writing it would also poison
+        // the checkpoint with a non-finite attribute.
+        const double elapsed = now_ms_ - tw.start_ms;
+        if (!std::isfinite(elapsed) || !std::isfinite(tw.from) || !std::isfinite(tw.to) ||
+            !std::isfinite(tw.time_ms) || !std::isfinite(tw.delay_ms)) {
+            Log(kLogWarn, "checkpoint: skipping tween with non-finite timing: " + tw.id);
+            continue;
+        }
         next.push_back({"lytween", {
             {"id", tw.id}, {"param", tw.param},
             {"from", CheckpointFloat(tw.from)}, {"to", CheckpointFloat(tw.to)},
             {"time", std::to_string(tw.time_ms)}, {"delay", std::to_string(tw.delay_ms)},
             {"ease", std::to_string(tw.ease)}, {"repeat", std::to_string(tw.repeat)},
             {"yoyo", tw.yoyo ? "1" : "0"},
-            {"elapsed", std::to_string(now_ms_ - tw.start_ms)},
+            {"elapsed", std::to_string(elapsed)},
             {"started", tw.started ? "1" : "0"},
             {"from_current", tw.from_current ? "1" : "0"}
         }});
@@ -2811,6 +2843,14 @@ bool Compositor::ValidateScene(const std::vector<SavedCommand>& scene, std::stri
             if (file == command.attrs.end() ||
                 !CheckpointResource(packs_, save_directory_, file->second)) {
                 return CheckpointError(error, "scene image is missing");
+            }
+        } else if (command.name == "video") {
+            const auto file = command.attrs.find("file");
+            if (file == command.attrs.end() || file->second.empty() ||
+                !CheckpointResource(packs_, save_directory_, file->second) ||
+                command.attrs.count("loop") == 0 ||
+                !CheckpointBool(command.attrs.at("loop"))) {
+                return CheckpointError(error, "invalid video scene command");
             }
         } else if (command.name == "font") {
             const auto face = command.attrs.find("face");

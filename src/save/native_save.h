@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 namespace artc {
+using VariableBank = std::map<std::string, std::string>;
 struct SavedCommand {
     std::string name;
     std::map<std::string,std::string> attrs;
@@ -25,4 +26,8 @@ bool DecodeNativeSave(const std::vector<uint8_t>& file, NativeSave& out, std::st
 // BOWG uses the same envelope/directory, with read-line sets in field 1 and
 // global variables in field 2. Parsing does not alter the original file.
 bool DecodeNativeGlobals(const std::vector<uint8_t>& file, NativeGlobals& out, std::string& error);
+// BOWX (Artemis 2023, e.g. HENPRI Rev.3139) system bank: the same 1003 zlib
+// envelope as BOWS, but the variable list lives in the root object's field 1
+// as a plain string map instead of the nested BOWS bank object.
+bool DecodeNativeSystemBank(const std::vector<uint8_t>& file, VariableBank& out, std::string& error);
 }

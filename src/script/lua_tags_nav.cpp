@@ -35,6 +35,12 @@ bool LuaEngine::TagVideo(const std::string &tag, TagAttrs &m) {
         Log(kLogError,"video: decoder failed: "+file); return true;
     }
     videos_[id]=std::move(player);
+    if(compositor_) {
+        if(fullscreen) {
+            compositor_->SetVideoSource(id+".1",file,m["loop"]=="1");
+            compositor_->SetVideoCompanion(id+".0");
+        } else compositor_->SetVideoSource(id,file,m["loop"]=="1");
+    }
     if(fullscreen) {
         video_wait_=id; video_skip_=std::atoi(m["skip"].c_str());
         SetWaiting(true);
@@ -48,6 +54,11 @@ bool LuaEngine::TagVideo(const std::string &tag, TagAttrs &m) {
 // and trans_flag wait for active animation. The story page's separate click
 // barrier is established by the `@` tag.
 bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
+    if (std::getenv("ARTC_WAIT_TRACE")) {
+        std::string d;
+        for (const auto &kv : m) d += kv.first + "=" + kv.second + " ";
+        Log(kLogInfo, "wait-trace: in [" + tag + "] {" + d + "} wait=" + std::to_string(IsWaiting()));
+    }
     const std::string sc = m["scenario"];
     const bool after_trans = transition_wait_;
     if (!sc.empty() || after_trans) {

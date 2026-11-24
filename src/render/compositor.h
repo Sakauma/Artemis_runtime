@@ -79,6 +79,11 @@ struct Layer {
     std::vector<float> mesh;
     // Semantic sources retained for ARCV v2 reconstruction (never GL handles).
     std::string source_file;
+    // [video] layers hold decoded frames instead of a file-backed image; keep
+    // the clip source so an ARCV checkpoint can re-issue the video tag.
+    std::string video_file;
+    bool video_loop = false;
+    bool video_companion = false;  // full-screen helper layer, not persisted
     float text_size = 0;
     uint32_t text_color = 0;
     float text_wrap_width = 0;
@@ -94,6 +99,10 @@ public:
     // Tag handlers (called from the Lua bridge on the engine thread).
     void SetPackManager(PackManager *packs) { packs_ = packs; }
     void SetSaveDirectory(const std::string& directory) { save_directory_=directory; }
+    // Record the [video] source behind a decoded-frame layer so checkpoints can
+    // recreate it; companions are layout helpers that are not persisted.
+    void SetVideoSource(const std::string& id, const std::string& file, bool loop);
+    void SetVideoCompanion(const std::string& id);
     // [prohibit]/[wordparts]/[indent]: configure CJK line-break rules. Empty
     // sets fall back to the documented defaults.
     void SetProhibitRules(const std::string& head, const std::string& foot);

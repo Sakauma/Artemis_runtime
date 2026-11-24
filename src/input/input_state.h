@@ -12,15 +12,18 @@ class InputState {
 public:
     enum QueryFlag { Push=2, Down=4, DownEdge=8, UpEdge=16, Decide=32 };
     static constexpr int Count=320;
+    // Artemis PC titles bind function keys and pad buttons in the 256..269
+    // range (e.g. HENPRI's SAVE action is key 262), so the press/release guard
+    // must cover the whole table, not just the VK range.
     void Press(int key) {
-        if (key<0 || key>=256) return;
+        if (key<0 || key>=Count) return;
         auto& k=keys_[key];
         k.push=true;
         if (!k.down) k.down_edge=true;
         k.down=true;
     }
     void Release(int key) {
-        if (key<0 || key>=256) return;
+        if (key<0 || key>=Count) return;
         auto& k=keys_[key];
         if (k.down) k.up_edge=true;
         k.down=false;

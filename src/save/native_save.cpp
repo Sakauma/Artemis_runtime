@@ -35,7 +35,11 @@ struct Archive {
     std::map<uint32_t,std::map<uint32_t,uint32_t>> objects;
     uint32_t directory=0;
     explicit Archive(const std::vector<uint8_t>& file,const char* magic="BOWS") {
-        if(file.size()<16 || file.size()>kMaxBytes || std::memcmp(file.data(),magic,4))
+        // Artemis 2023 builds (e.g. HENPRI Rev.3139) write the same 1003
+        // archive under "BOWX"; only the signature differs.
+        const bool bowx=std::strcmp(magic,"BOWS")==0 && !std::memcmp(file.data(),"BOWX",4);
+        if(file.size()<16 || file.size()>kMaxBytes ||
+           (!bowx && std::memcmp(file.data(),magic,4)))
             throw std::runtime_error("wrong native save signature");
         Reader h{file,4,file.size()};
         if(h.U32()!=1003)throw std::runtime_error("unsupported BOWS version");
@@ -96,6 +100,16 @@ bool DecodeNativeSave(const std::vector<uint8_t>& file,NativeSave& out,std::stri
         out=std::move(next);error.clear();return true;
     }catch(const std::exception& e){error=e.what();return false;}
 }
+bool DecodeNativeSystemBank(const std::vector<uint8_t>& file,VariableBank& out,std::string& error) {
+    try {
+        Archive a(file);                 // accepts the BOWS and BOWX signatures
+        auto vars=a.Field(0,1,a.directory);
+        VariableBank next=vars.Strings();
+        vars.End();
+        out=std::move(next);error.clear();return true;
+    }catch(const std::exception& e){error=e.what();return false;}
+}
+
 bool DecodeNativeGlobals(const std::vector<uint8_t>& file,NativeGlobals& out,std::string& error) {
     try {
         Archive a(file,"BOWG");NativeGlobals next;
