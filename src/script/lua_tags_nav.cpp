@@ -105,6 +105,11 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
     }
     if (time > 0) {
         SetTimedWait(time, in == "1" || in == "2");
+    } else if (m.find("time") != m.end() || m.find("0") != m.end()) {
+        // Explicit zero-time wait (`[wt0]` -> {wait time=0 input=0}) is the
+        // framework's "clear the pending wait" marker. Treating it as an
+        // animation wait froze the flow after a movie behind a long tween.
+        return true;
     } else {
         // `input` permits skipping an existing wait; it does not create
         // a click barrier. Framework wt() emits {wait,input=1}, sometimes
@@ -112,7 +117,9 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
         // when there is no animation left. `@` establishes a click wait.
         const double pending = compositor_
             ? compositor_->PendingBlockingAnimationMs(NowMs()) : 0;
-        if (pending > 1) SetTimedWait(static_cast<int>(std::min(pending, 2147483647.0)), in == "1" || in == "2");
+        // A click always skips an animation wait (stock Artemis behaviour);
+        // accept_input=false made the game look frozen until the tween ended.
+        if (pending > 1) SetTimedWait(static_cast<int>(std::min(pending, 2147483647.0)), true);
     }
     return true;
 }
