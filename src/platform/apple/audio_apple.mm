@@ -39,6 +39,8 @@
 #include <thread>
 
 #include "log/logger.h"
+#include <cstdio>
+#include <cstdlib>
 #include "pack/pack_manager.h"
 
 namespace artc {
@@ -74,7 +76,27 @@ OSStatus OnRender(void *inRefCon, AudioUnitRenderActionFlags *,
                   const AudioTimeStamp *inTimeStamp, UInt32, UInt32,
                   AudioBufferList *ioData) {
     auto *v = static_cast<Voice *>(inRefCon);
+    if (std::getenv("ARTC_AUDIO_PROBE")) {
+        static std::atomic<uint64_t> entered{0};
+        const auto k = entered.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (k <= 3)
+            std::fprintf(stderr, "[probe] enter #%llu v=%p io=%p buffers=%u\n",
+                         (unsigned long long)k, (void *)v, (void *)ioData,
+                         ioData ? (unsigned)ioData->mNumberBuffers : 0u);
+        if (k <= 3) std::fflush(stderr);
+    }
     if (!v || !ioData || ioData->mNumberBuffers < 1) return noErr;
+    if (std::getenv("ARTC_AUDIO_PROBE")) {
+        static std::atomic<uint64_t> calls{0};
+        const auto n = calls.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (n % 100 == 0) {
+            std::fprintf(stderr, "[probe] render calls=%llu submitted=%llu presented=%lld\n",
+                         (unsigned long long)n,
+                         (unsigned long long)v->submitted_frames.load(),
+                         (long long)v->presented_frames.load());
+            std::fflush(stderr);
+        }
+    }
     AudioBuffer &buf = ioData->mBuffers[0];
     if (!buf.mData || buf.mDataByteSize == 0) return noErr;
     if (inTimeStamp)
@@ -131,6 +153,28 @@ AudioUnit CreateVoiceUnit(int sample_rate, Voice *voice) {
         return nullptr;
     }
 #endif
+    // AUHAL starts successfully with no device but then never pulls the render
+    // callback (silent audio). Bind the current default output device first;
+    // the next voice picks up a device switch.
+    {
+        AudioDeviceID device = 0;
+        UInt32 size = sizeof(device);
+        AudioObjectPropertyAddress addr{kAudioHardwarePropertyDefaultOutputDevice,
+                                        kAudioObjectPropertyScopeGlobal,
+                                        kAudioObjectPropertyElementMain};
+        const OSStatus got = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, nullptr,
+                                                        &size, &device);
+        if (got == noErr && device != 0) {
+            const OSStatus set = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
+                                                      kAudioUnitScope_Global, 0, &device, sizeof(device));
+            if (std::getenv("ARTC_AUDIO_PROBE")) {
+                std::fprintf(stderr, "[probe] device=%u get=%d set=%d\n", (unsigned)device, (int)got, (int)set);
+                std::fflush(stderr);
+            }
+        } else {
+            Log(kLogWarn, "audio: no default output device; AudioUnit may stay silent");
+        }
+    }
     // Client format: interleaved stereo signed 16-bit (PcmStream contract).
     AudioStreamBasicDescription fmt{};
     fmt.mFormatID = kAudioFormatLinearPCM;
@@ -289,7 +333,26 @@ bool Audio::PlayStream(const std::string& key, std::unique_ptr<PcmStream> source
             impl_->Retire(it->second);
             impl_->voices.erase(it);
         }
-        if (!impl_->paused && AudioOutputUnitStart(voice->unit) != noErr) {
+        const OSStatus start_status = impl_->paused ? noErr : AudioOutputUnitStart(voice->unit);
+        if (std::getenv("ARTC_AUDIO_PROBE")) {
+            UInt32 running = 0; UInt32 rsz = sizeof(running);
+            const OSStatus q = AudioUnitGetProperty(voice->unit, kAudioOutputUnitProperty_IsRunning,
+                                                    kAudioUnitScope_Global, 0, &running, &rsz);
+            AudioStreamBasicDescription got{};
+            UInt32 gsz = sizeof(got);
+            const OSStatus fq = AudioUnitGetProperty(voice->unit, kAudioUnitProperty_StreamFormat,
+                                                     kAudioUnitScope_Input, 0, &got, &gsz);
+            std::fprintf(stderr, "[probe] post-start %s runningQuery=%d running=%u fmtQuery=%d rate=%.0f ch=%u frames=%u bits=%u\n",
+                         key.c_str(), (int)q, (unsigned)running, (int)fq,
+                         (double)got.mSampleRate, (unsigned)got.mChannelsPerFrame,
+                         (unsigned)got.mFramesPerPacket, (unsigned)got.mBitsPerChannel);
+            std::fflush(stderr);
+        }
+        if (std::getenv("ARTC_AUDIO_PROBE"))
+            Log(kLogInfo, std::string("audio-probe: start ") + key + " -> " +
+                              std::to_string(static_cast<int>(start_status)) +
+                              " paused=" + std::to_string(impl_->paused ? 1 : 0));
+        if (!impl_->paused && start_status != noErr) {
             Log(kLogError, "audio: AudioUnit start failed: " + key);
             impl_->Retire(voice);
             return false;

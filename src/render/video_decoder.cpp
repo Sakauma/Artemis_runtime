@@ -70,7 +70,9 @@ struct Track {
         format=avformat_alloc_context(); if(!format) return false;
         format->pb=io; format->flags|=AVFMT_FLAG_CUSTOM_IO;
         AVDictionary* options=nullptr;
-        av_dict_set(&options,"format_whitelist","mov,ogg,avi,matroska,webm,mpeg,mpegvideo",0);
+        // Do not restrict the demuxer set: Artemis titles ship their movies in
+        // several containers (HENPRI uses ASF/WMV3 inside movie/*.dat), and a
+        // whitelist silently rejected them. Custom AVIO + probing is enough.
         const int opened=avformat_open_input(&format,nullptr,nullptr,&options);
         av_dict_free(&options);
         if(opened<0) return DecodeError("open container",opened);

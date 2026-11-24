@@ -764,12 +764,28 @@ void DropFields(lua_State *L, const char *table, const char *const *names, size_
     for (size_t i = 0; i < n; ++i) { lua_pushnil(L); lua_setfield(L, -2, names[i]); }
     lua_pop(L, 1);
 }
+// Artemis titles probe `os.execute()` with no arguments to test whether a
+// shell exists (the updater does `os.execute() == 1`). Keep command execution
+// disabled but answer the bare probe the way the stock runtime does.
+int l_os_execute_probe(lua_State *L) {
+    if (lua_gettop(L) == 0) { lua_pushinteger(L, 1); return 1; }
+    lua_pushnil(L);
+    lua_pushliteral(L, "os.execute is disabled in this runtime");
+    return 2;
+}
+
 void ApplyLuaStdlibBlockList(lua_State *L) {
     if (const char *v = std::getenv("ARTC_LUA_STDLIB"); v && std::strcmp(v, "stock") == 0)
         return;
     static const char *const kOsBanned[] = {"execute", "exit", "remove", "rename",
                                             "setlocale", "tmpname", "system"};
     DropFields(L, "os", kOsBanned, sizeof(kOsBanned) / sizeof(kOsBanned[0]));
+    lua_getglobal(L, "os");
+    if (lua_istable(L, -1)) {
+        lua_pushcfunction(L, l_os_execute_probe);
+        lua_setfield(L, -2, "execute");
+    }
+    lua_pop(L, 1);
     static const char *const kIoBanned[] = {"popen", "tmpfile", "input", "output"};
     DropFields(L, "io", kIoBanned, sizeof(kIoBanned) / sizeof(kIoBanned[0]));
     // NOTE: loadstring stays reachable — the pluto save codec (src/script/

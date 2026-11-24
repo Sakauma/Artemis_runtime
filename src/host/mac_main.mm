@@ -78,6 +78,14 @@ struct ScriptedLoad {
     long long frame = 0;
 };
 std::vector<ScriptedLoad> g_scripted_loads;
+// Dev-only movie playback: `--movie movie/xxx.dat@frame` plays a full-screen
+// video through the normal video tag so the decoder path can be exercised
+// without a scenario trigger.
+struct ScriptedMovie {
+    std::string file;
+    long long frame = 0;
+};
+std::vector<ScriptedMovie> g_scripted_movies;
 long long g_frame_index = 0;
 // Dev-only frame snapshot: --snapshot <out.png>@<frame> writes the composited
 // stage at that frame (full resolution ground truth for local repro).
@@ -402,6 +410,17 @@ struct Engine {
                     ++it;
                 }
             }
+            // Dev-only movie playback (--movie file@frame): full-screen video.
+            for (auto it = g_scripted_movies.begin(); it != g_scripted_movies.end();) {
+                if (it->frame == g_frame_index) {
+                    Log(kLogInfo, "mac host: scripted movie " + it->file + " @" +
+                                      std::to_string(g_frame_index));
+                    ctx->lua().DispatchTag("video", {{"file", it->file}, {"skip", "2"}}, false);
+                    it = g_scripted_movies.erase(it);
+                } else {
+                    ++it;
+                }
+            }
             // Dev-only scripted keys (--key VK@frame): press + release, one-shot.
             for (auto it = g_scripted_keys.begin(); it != g_scripted_keys.end();) {
                 if (it->frame == g_frame_index) {
@@ -638,6 +657,9 @@ NSSize FitStageToScreen(int stage_w, int stage_h) {
     // key edges itself, so auto-repeat must not look like a new press.
     if (event.modifierFlags & NSEventModifierFlagCommand) return;
     if (event.isARepeat) return;
+    // F11 toggles full screen (the framework does not bind VK_F11, F12 is its
+    // own minimize key), so a galgame-style full-screen toggle is free here.
+    if (event.keyCode == 103) { [self.window toggleFullScreen:nil]; return; }
     const int key = KeyCodeForEvent(event);
     if (key > 0 && g_engine) g_engine->Key(key, true);
 }
@@ -677,7 +699,7 @@ int main(int argc, char **argv) {
                          "usage: artemis-mac <game-dir|pack.pfs> [--os windows|android]\n"
                          "  [--save-dir path] [--frames N | --exit-at-frame N]\n"
                          "  [--tap x,y@frame]... [--key vk@frame]...\n"
-                         "  [--load-slot file.dat@frame]...\n"
+                         "  [--load-slot file.dat@frame]... [--movie path@frame]...\n"
                          "  [--snapshot out.png@frame]...\n"
                          "Frames are positive, 1-based; exit follows snapshots at frame N.\n"
                          "Bounded runs fail if they exit before N or leave requested snapshots unfinished.\n"
@@ -696,7 +718,8 @@ int main(int argc, char **argv) {
         for (int i = 2; i < argc; ++i) {
             const std::string option = argv[i];
             if (option != "--os" && option != "--save-dir" && option != "--tap" &&
-                option != "--key" && option != "--load-slot" && option != "--snapshot" &&
+                option != "--key" && option != "--load-slot" && option != "--movie" &&
+                option != "--snapshot" &&
                 option != "--frames" &&
                 option != "--exit-at-frame")
                 return bad("unknown option: " + option);
@@ -741,6 +764,12 @@ int main(int argc, char **argv) {
                 if (slot.find('/') != std::string::npos || slot.find('\\') != std::string::npos)
                     return bad("--load-slot takes a save-dir-relative file: " + value);
                 g_scripted_loads.push_back({slot, frame});
+            } else if (option == "--movie") {
+                long long frame = 0;
+                const auto at = value.rfind('@');
+                if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
+                    return bad("invalid --movie: " + value);
+                g_scripted_movies.push_back({value.substr(0, at), frame});
             } else if (option == "--snapshot") {
                 long long frame = 0;
                 const auto at = value.rfind('@');
