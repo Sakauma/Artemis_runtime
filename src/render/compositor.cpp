@@ -149,6 +149,44 @@ bool Compositor::RenameLayer(const std::string& id,const std::string& to) {
 //   * an id with NO leading number ("bg", "froid"...) sorts to the bottom
 //     (letter-only names are framework helper/background layers and must not
 //     cover the numeric layer-set UI and scene layers).
+// Segment-wise id comparison for same-Z layers: numeric segments compare by
+// value, so "500.z.bt.3.bg.2" sorts below "500.z.bt.3.bg.10.0" (the save UI's
+// thumbnail layer sits above the .0/.2 slot panels). Plain lexicographic order
+// put ".10.0" before ".2" and the panel covered the thumbnail. Non-numeric
+// segments keep the documented rule (letters sort above digits because 'a' >
+// '9').
+bool AllDigits(std::string_view s) {
+    if (s.empty()) return false;
+    for (const char c : s) if (c < '0' || c > '9') return false;
+    return true;
+}
+
+int IdSegmentCmp(std::string_view a, std::string_view b) {
+    while (!a.empty() || !b.empty()) {
+        const auto da = a.find('.');
+        const auto db = b.find('.');
+        const auto sa = da == std::string_view::npos ? a : a.substr(0, da);
+        const auto sb = db == std::string_view::npos ? b : b.substr(0, db);
+        if (sa != sb) {
+            if (AllDigits(sa) && AllDigits(sb)) {
+                std::string_view ta = sa, tb = sb;
+                while (ta.size() > 1 && ta[0] == '0') ta.remove_prefix(1);
+                while (tb.size() > 1 && tb[0] == '0') tb.remove_prefix(1);
+                if (ta.size() != tb.size()) return ta.size() < tb.size() ? -1 : 1;
+                if (ta != tb) return ta < tb ? -1 : 1;
+            } else {
+                return sa < sb ? -1 : 1;
+            }
+        }
+        a = da == std::string_view::npos ? std::string_view() : a.substr(da + 1);
+        b = db == std::string_view::npos ? std::string_view() : b.substr(db + 1);
+        if (a.empty() && b.empty()) return 0;
+        if (a.empty()) return -1;
+        if (b.empty()) return 1;
+    }
+    return 0;
+}
+
 int ZCmp(std::string_view a, std::string_view b) {
     auto lead = [](std::string_view s) -> long long {
         size_t i = 0;
@@ -168,10 +206,12 @@ int ZCmp(std::string_view a, std::string_view b) {
     const long long pb = lead(b);
     if (pa == -1 && pb == -1) return a == b ? 0 : (a < b ? -1 : 1);
     if (pa != pb) return pa < pb ? -1 : 1;
-    // same leading value: compare the whole strings lexicographically
-    // (numeric tails compared on equal numbers fall back to the id text).
-    if (a == b) return 0;
-    return a < b ? -1 : 1;
+    // Same leading z: compare the remaining segments with numeric awareness
+    // ("500.z.bt.3.bg.2" below "500.z.bt.3.bg.10.0"). Plain lexicographic order
+    // put ".10.0" first and the slot panel covered the save thumbnail.
+    const int tail = IdSegmentCmp(a, b);
+    if (tail != 0) return tail;
+    return a == b ? 0 : (a < b ? -1 : 1);
 }
 
 // Layer hierarchy depth ("500.d.1.0" → 4 segments). Ties at the same z break
@@ -266,6 +306,10 @@ bool Compositor::DrawOrderLess(const DrawOrderEntry& a,const DrawOrderEntry& b) 
         if(const int id=EmoteIdCmp(pa.id,pb.id))return id<0;
     }
     if(a.path.size()!=b.path.size())return a.path.size()<b.path.size();
+    // Numeric id segments compare by value here as well: the framework assigns
+    // sibling layers .0/.2/.10/.19/.31 and expects that stacking.
+    const int ids=IdSegmentCmp(a.id,b.id);
+    if(ids!=0)return ids<0;
     return a.id<b.id;
 }
 
@@ -1959,6 +2003,23 @@ bool Compositor::Snapshot(SnapshotImage& output) const {
     output=std::move(image);return true;
 }
 
+void Compositor::DumpLayers(const char* reason) const {
+    Log(kLogInfo, std::string("dump-layers: ") + (reason ? reason : "") +
+                      " count=" + std::to_string(layers_.size()));
+    for (const auto& l : layers_) {
+        Log(kLogInfo, "dump-layers: id=" + l.id + " xy=" + std::to_string(l.x) + "," +
+                          std::to_string(l.y) + " wh=" + std::to_string(l.w) + "x" +
+                          std::to_string(l.h) + " tex=" + std::to_string(l.tex_w) + "x" +
+                          std::to_string(l.tex_h) + " a=" + std::to_string(l.alpha) +
+                          " vis=" + (l.visible ? "1" : "0") +
+                          " sx=" + std::to_string(l.sx) + " sy=" + std::to_string(l.sy) +
+                          " own=" + (l.own_pos ? "1" : "0") +
+                          " clip=" + std::to_string(l.u0) + "," + std::to_string(l.v0) + "-" +
+                          std::to_string(l.u1) + "," + std::to_string(l.v1) +
+                          " src=" + l.source_file);
+    }
+}
+
 void Compositor::Draw() {
     if (!gl_ready_) return;
 
@@ -2628,6 +2689,7 @@ bool Compositor::BeginTransition(double now_ms, int time_ms, const std::vector<u
     return true;
 }
 void Compositor::Draw() {}
+void Compositor::DumpLayers(const char*) const {}
 void Compositor::SetVideoSource(const std::string&, const std::string&, bool) {}
 void Compositor::SetVideoCompanion(const std::string&) {}
 void Compositor::Init(int stage_w, int stage_h) {

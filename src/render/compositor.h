@@ -99,6 +99,8 @@ public:
     // Tag handlers (called from the Lua bridge on the engine thread).
     void SetPackManager(PackManager *packs) { packs_ = packs; }
     void SetSaveDirectory(const std::string& directory) { save_directory_=directory; }
+    // Debug: log every layer's geometry/visibility (host --dump-layers hook).
+    void DumpLayers(const char* reason) const;
     // Record the [video] source behind a decoded-frame layer so checkpoints can
     // recreate it; companions are layout helpers that are not persisted.
     void SetVideoSource(const std::string& id, const std::string& file, bool loop);

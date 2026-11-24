@@ -86,6 +86,10 @@ struct ScriptedMovie {
     long long frame = 0;
 };
 std::vector<ScriptedMovie> g_scripted_movies;
+// Dev-only layer dump: `--dump-layers@frame` prints the compositor layer table
+// (geometry/visibility/source) so a rendering defect can be diagnosed without
+// a debugger.
+std::vector<std::pair<long long, std::string>> g_layer_dumps;
 long long g_frame_index = 0;
 // Dev-only frame snapshot: --snapshot <out.png>@<frame> writes the composited
 // stage at that frame (full resolution ground truth for local repro).
@@ -410,6 +414,16 @@ struct Engine {
                     ++it;
                 }
             }
+            // Dev-only layer dumps (--dump-layers reason@frame).
+            for (auto it = g_layer_dumps.begin(); it != g_layer_dumps.end();) {
+                if (it->first == g_frame_index) {
+                    if (ctx && ctx->Started())
+                        ctx->compositor().DumpLayers(it->second.c_str());
+                    it = g_layer_dumps.erase(it);
+                } else {
+                    ++it;
+                }
+            }
             // Dev-only movie playback (--movie file@frame): full-screen video.
             for (auto it = g_scripted_movies.begin(); it != g_scripted_movies.end();) {
                 if (it->frame == g_frame_index) {
@@ -700,6 +714,7 @@ int main(int argc, char **argv) {
                          "  [--save-dir path] [--frames N | --exit-at-frame N]\n"
                          "  [--tap x,y@frame]... [--key vk@frame]...\n"
                          "  [--load-slot file.dat@frame]... [--movie path@frame]...\n"
+                         "  [--dump-layers reason@frame]...\n"
                          "  [--snapshot out.png@frame]...\n"
                          "Frames are positive, 1-based; exit follows snapshots at frame N.\n"
                          "Bounded runs fail if they exit before N or leave requested snapshots unfinished.\n"
@@ -719,6 +734,7 @@ int main(int argc, char **argv) {
             const std::string option = argv[i];
             if (option != "--os" && option != "--save-dir" && option != "--tap" &&
                 option != "--key" && option != "--load-slot" && option != "--movie" &&
+                option != "--dump-layers" &&
                 option != "--snapshot" &&
                 option != "--frames" &&
                 option != "--exit-at-frame")
@@ -764,6 +780,12 @@ int main(int argc, char **argv) {
                 if (slot.find('/') != std::string::npos || slot.find('\\') != std::string::npos)
                     return bad("--load-slot takes a save-dir-relative file: " + value);
                 g_scripted_loads.push_back({slot, frame});
+            } else if (option == "--dump-layers") {
+                long long frame = 0;
+                const auto at = value.rfind('@');
+                if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
+                    return bad("invalid --dump-layers: " + value);
+                g_layer_dumps.emplace_back(frame, value.substr(0, at));
             } else if (option == "--movie") {
                 long long frame = 0;
                 const auto at = value.rfind('@');
