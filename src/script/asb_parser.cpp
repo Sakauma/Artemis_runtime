@@ -690,7 +690,20 @@ bool AsbRunner::ExecuteLine(LuaEngine& lua) {
 }
 
 bool AsbRunner::ExecuteOneLine(LuaEngine& lua) {
-    if (!loaded_ || halted_ || pc_ >= script_.lines.size()) { halted_ = true; return false; }
+    if (std::getenv("ARTC_ASB_TRACE") && loaded_) {
+        const AsbLine &peek = Current();
+        Log(kLogInfo, "asb-trace: " + current_file_ + ":" + std::to_string(pc_) +
+                          " " + (peek.is_label ? "*" : peek.command));
+    }
+    if (!loaded_ || halted_ || pc_ >= script_.lines.size()) {
+        if (std::getenv("ARTC_ASB_TRACE"))
+            Log(kLogInfo, "asb-trace: halt file=" + current_file_ + " pc=" +
+                              std::to_string(pc_) + " loaded=" + std::to_string(loaded_ ? 1 : 0) +
+                              " halted=" + std::to_string(halted_ ? 1 : 0) +
+                              " size=" + std::to_string(script_.lines.size()));
+        halted_ = true;
+        return false;
+    }
     FlagGuard exec_guard(executing_);
     pc_pending_ = false;
     const uint64_t before = flow_revision_;
