@@ -820,8 +820,8 @@ int main(int argc, char **argv) {
             NSMenu *menubar = [[NSMenu alloc] init];
             NSMenuItem *app_item = [[NSMenuItem alloc] init];
             [menubar addItem:app_item];
-            NSMenu *app_menu = [[NSMenu alloc] initWithTitle:@"artemis-compat"];
-            [app_menu addItemWithTitle:@"Quit artemis-compat"
+            NSMenu *app_menu = [[NSMenu alloc] initWithTitle:@"HENPRI"];
+            [app_menu addItemWithTitle:@"Quit HENPRI"
                                 action:@selector(terminate:)
                          keyEquivalent:@"q"];
             [app_item setSubmenu:app_menu];
@@ -847,7 +847,7 @@ int main(int argc, char **argv) {
                                  NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable)
                         backing:NSBackingStoreBuffered
                           defer:NO];
-        [window setTitle:@"artemis-compat"];
+        [window setTitle:@"HENPRI"];
         [window setDelegate:delegate];
         // Keep the content at the stage aspect so the SIDECUT viewport never
         // shows black bars on a normal resize (full screen still letterboxes a
