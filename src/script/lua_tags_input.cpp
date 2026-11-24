@@ -64,6 +64,9 @@ bool LuaEngine::TagKeyConfig(const std::string &tag, TagAttrs &m) {
 
 // "@" / "p" / "clickwait" — pause the native runner until the next tap.
 bool LuaEngine::TagClickWait(const std::string &tag, TagAttrs &m) {
+    // A click barrier must accept the click, even when the previous wait left
+    // accept_input false (timed/se wait): otherwise the runner parks forever.
+    wait_accept_input_ = true;
     SetWaiting(true);
     return true;
 }

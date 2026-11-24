@@ -1553,6 +1553,11 @@ void LuaEngine::DispatchFrameInput() {
     const bool direct_click=pending_click_;
     const bool click=direct_click ||
         (input_.Overridden(1) && input_.Query(1,InputState::Decide));
+    if (click && std::getenv("ARTC_INPUT_TRACE"))
+        Log(kLogInfo, "input-trace: click direct=" + std::to_string(direct_click ? 1 : 0) +
+                          " video=" + video_wait_ + " accept=" + std::to_string(wait_accept_input_ ? 1 : 0) +
+                          " waiting=" + std::to_string(IsWaiting()) +
+                          " overlay=" + std::to_string(input_.Overridden(1) ? 1 : 0));
     const float x=direct_click ? click_x_ : mouse_x_;
     const float y=direct_click ? click_y_ : mouse_y_;
     pending_click_=false;
@@ -2124,6 +2129,15 @@ void LuaEngine::UpdateVideos() {
     for(auto it=videos_.begin();it!=videos_.end();) {
         it->second->Update(NowMs());
         if(!it->second->Active()) it=videos_.erase(it); else ++it;
+    }
+    // A finished (or skipped) full-screen movie must release the script wait.
+    // Leaving video_wait_ set made DispatchClick swallow every later click as
+    // a movie cancel, so the story never advanced past any movie scene.
+    if(!video_wait_.empty() && !videos_.count(video_wait_)) {
+        Log(kLogInfo,"video: full-screen playback finished; script resumes");
+        video_wait_.clear();
+        video_skip_=0;
+        SetWaiting(false);
     }
 }
 
