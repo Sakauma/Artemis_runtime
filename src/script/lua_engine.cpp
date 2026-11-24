@@ -2773,6 +2773,19 @@ int LuaEngine::l_setTagFilter(lua_State *L) {
     return 0;
 }
 
+bool LuaEngine::DrainQueuedTags() {
+    bool transfer = false;
+    for (int guard = 0; guard < 256 && HasQueuedTag(); ++guard) {
+        std::string name;
+        std::vector<std::pair<std::string, std::string>> attrs;
+        if (!PopQueuedTag(&name, &attrs)) break;
+        DispatchTag(name, attrs, false);
+        if (name == "jump") transfer = true;   // calls return to the linear script
+        if (IsWaiting()) break;
+    }
+    return transfer;
+}
+
 bool LuaEngine::DispatchTag(const std::string &tag,
                             const std::vector<std::pair<std::string, std::string>> &attrs,
                             bool apply_filter) {

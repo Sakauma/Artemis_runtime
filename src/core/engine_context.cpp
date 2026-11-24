@@ -162,14 +162,32 @@ bool EngineContext::BootFramework(bool drain_boot_queue) {
     runner_->SetPackSource(packs_.get());
     runner_->SetLuaEngine(lua_.get());
 
+    // Install the transfer handlers before the boot script runs: boot-chain
+    // scripts queue their own jumps through eqtag (brand_logo queues the logo
+    // sequence), and IetRunner drains that queue at each line so the logos run
+    // before the title label instead of behind the already-drawn title.
+    lua_->SetScriptRunner(runner_.get());
+    AsbRunner *boot_runner = runner_.get();
+    lua_->SetJumpHandler([boot_runner](const std::string &file, const std::string &label) {
+        boot_runner->Jump(file, label);
+    });
+    lua_->SetCallHandler([boot_runner](const std::string &file, const std::string &label) {
+        boot_runner->Call(file, label);
+    });
+    lua_->SetStopHandler([boot_runner](const std::string &tag) {
+        if (tag == "stop") { boot_runner->Halt(); return; }
+        if (!boot_runner->Return()) boot_runner->Halt();
+    });
+
     IetRunner iet(packs_.get(), lua_.get());
     if (!iet.Run("system/first.iet")) {
         Log(kLogError, "engine: system/first.iet missing; boot aborted");
         return false;
     }
     // Park the script runner on the boot script so bare-label tags queued by
-    // the boot chain resolve in first.iet (see AsbRunner::LoadBootAnchor).
-    runner_->LoadBootAnchor("system/first.iet");
+    // the boot chain resolve in first.iet (see AsbRunner::LoadBootAnchor). A
+    // queued transfer may already have loaded another script — keep that one.
+    if (!runner_->Loaded()) runner_->LoadBootAnchor("system/first.iet");
     // CLI harness order: drain the boot jumps before the frame-loop handlers
     // exist (the estag03 "call" is user-triggered and is not queued here).
     if (drain_boot_queue) {
@@ -192,23 +210,6 @@ bool EngineContext::BootFramework(bool drain_boot_queue) {
         }
     }
 
-    lua_->SetScriptRunner(runner_.get());
-    AsbRunner *r = runner_.get();
-    lua_->SetJumpHandler([r](const std::string &file, const std::string &label) {
-        r->Jump(file, label);
-    });
-    lua_->SetCallHandler([r](const std::string &file, const std::string &label) {
-        r->Call(file, label);
-    });
-    lua_->SetStopHandler([r](const std::string &tag) {
-        // [stop] halts the script until an explicit jump/call re-enters it;
-        // [return] pops the call frame.
-        if (tag == "stop") {
-            r->Halt();
-            return;
-        }
-        if (!r->Return()) r->Halt();
-    });
     Log(kLogInfo, "engine: boot sequence finished");
     return true;
 }

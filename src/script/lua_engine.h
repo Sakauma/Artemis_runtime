@@ -223,6 +223,13 @@ public:
     WaitState SuspendWait();
     void RestoreWait(const WaitState& state);
     void SetScriptRunner(AsbRunner* runner) { script_runner_ = runner; }
+    // Drain the framework's eqtag queue (queued e:tag actions) until empty or
+    // until a wait begins. The boot chain queues its logo-sequence jump this
+    // way and expects it to run at the line that queued it.
+    // Returns true when a queued transfer (jump/call) was dispatched — the
+    // caller's linear interpreter must then stop: the script runner owns the
+    // flow from that point.
+    bool DrainQueuedTags();
 
     // [reset] tag = engine reboot (language-select flow hands off this way).
     // The host loop polls this once per frame and re-runs the boot chain.

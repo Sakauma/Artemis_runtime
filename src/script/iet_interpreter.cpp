@@ -58,8 +58,25 @@ bool IetRunner::Run(const std::string &path) {
     std::string lua_code;
     std::string chunk = path + ":lua";
 
+    // eqtag drain: the boot chain queues transfers (the logo sequence) and the
+    // reference engine runs them at the line that queued them — draining only
+    // after the whole file ran showed the title before the logos.
+    struct DrainAtLineEnd {
+        LuaEngine *lua;
+        bool *stopped;
+        ~DrainAtLineEnd() {
+            if (!*stopped) {
+                // A queued jump/call hands the flow to the script runner; the
+                // linear boot interpreter must not run on into the next label
+                // (it would draw the title before the queued logo sequence).
+                if (lua->DrainQueuedTags()) *stopped = true;
+                else if (lua->IsWaiting()) *stopped = true;
+            }
+        }
+    };
     for (const std::string &raw : lines) {
         if (stopped_) break;
+        DrainAtLineEnd drain_at_end{lua_, &stopped_};
         const std::string line = TrimCopy(raw);
         if (in_lua) {
             if (line == "[/lua]") {
