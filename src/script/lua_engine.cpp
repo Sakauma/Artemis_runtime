@@ -1,4 +1,5 @@
 #include "script/lua_engine.h"
+#include <algorithm>
 #include "script/asb_parser.h"
 #include "script/expression.h"
 #include "script/preprocess.h"
@@ -1792,10 +1793,21 @@ void LuaEngine::FireOnPush(int key) {
 // the handle must dispatch rollover or the bar never opens.
 void LuaEngine::HoverMove(float x, float y) {
     if (!compositor_) return;
-    std::string id;
-    for (const std::string &cand : compositor_->HitLayers(x, y))
-        if (FindLayerEvent(cand, "rollover", nullptr)) { id = cand; break; }
-    if (id == hover_id_) return;
+    // Collect rollover layers front-to-back. A registration with
+    // penetration=1 lets the hover continue to the layer beneath (the dock
+    // area judges the pointer, the bar beneath it opens). Stopping at the
+    // first hit is why the bottom dock never opened on mouse-over.
+    std::vector<std::string> next;
+    for (const std::string &cand : compositor_->HitLayers(x, y)) {
+        std::vector<std::pair<std::string, std::string>> rollover;
+        if (!FindLayerEvent(cand, "rollover", &rollover)) continue;
+        next.push_back(cand);
+        bool penetrate = false;
+        for (const auto &kv : rollover)
+            if (kv.first == "penetration" && kv.second != "0") penetrate = true;
+        if (!penetrate) break;
+    }
+    if (next == hover_layers_) return;
     auto fire = [&](const std::string &layer, const char *type, const char *alias) {
         std::vector<std::pair<std::string, std::string>> attrs;
         if (layer.empty() || !FindLayerEvent(layer, type, &attrs)) return;
@@ -1806,9 +1818,14 @@ void LuaEngine::HoverMove(float x, float y) {
                 break;
             }
     };
-    if (!hover_id_.empty()) fire(hover_id_, "rollout", "out");
-    hover_id_ = id;
-    if (!id.empty()) fire(id, "rollover", "over");
+    for (const auto &old : hover_layers_)
+        if (std::find(next.begin(), next.end(), old) == next.end())
+            fire(old, "rollout", "out");
+    for (const auto &now : next)
+        if (std::find(hover_layers_.begin(), hover_layers_.end(), now) == hover_layers_.end())
+            fire(now, "rollover", "over");
+    hover_layers_ = next;
+    hover_id_ = next.empty() ? std::string() : next.front();
 }
 
 // key-1 down over a draggable layer: record the grab and fire dragin.

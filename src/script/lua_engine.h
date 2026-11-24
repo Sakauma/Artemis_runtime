@@ -450,7 +450,11 @@ private:
     // left/top offset at press (dragarea-relative).
     std::string drag_id_;
     bool drag_moved_ = false;
-    std::string hover_id_;   // topmost rollover-owning layer under the pointer
+    std::string hover_id_;
+    // Every rollover layer the pointer is on, front-to-back. The dock area
+    // registers penetration=1, so its judge layer and the bar layer both get
+    // rollover events; hover_id_ keeps the topmost for click pressed-phase.
+    std::vector<std::string> hover_layers_;   // topmost rollover-owning layer under the pointer
     void HoverMove(float x, float y);
     float drag_origin_x_ = 0, drag_origin_y_ = 0;
     float drag_off_x_ = 0, drag_off_y_ = 0;
