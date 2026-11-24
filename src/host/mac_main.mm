@@ -36,6 +36,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <fcntl.h>
 #include <memory>
 #include <limits>
@@ -91,6 +92,7 @@ std::vector<ScriptedMovie> g_scripted_movies;
 // (geometry/visibility/source) so a rendering defect can be diagnosed without
 // a debugger.
 std::vector<std::pair<long long, std::string>> g_layer_dumps;
+std::pair<int, int> g_window_size{0, 0};  // --window WxH
 long long g_frame_index = 0;
 // Dev-only frame snapshot: --snapshot <out.png>@<frame> writes the composited
 // stage at that frame (full resolution ground truth for local repro).
@@ -599,6 +601,32 @@ int KeyCodeForEvent(NSEvent *event) {
 // with black bars. Pick the largest stage-aspect content size that actually
 // fits instead: the integer scale keeps the aspect exact and the margin keeps
 // the window clear of the menu bar.
+// Last window content size, remembered across launches (the game's stage is
+// fixed; only the window size changes).
+std::string WindowPrefPath() {
+    const char *home = std::getenv("HOME");
+    return std::string(home ? home : ".") +
+           "/Library/Application Support/HENPRI-native/window.txt";
+}
+
+bool ReadWindowPref(int *w, int *h) {
+    std::ifstream in(WindowPrefPath());
+    if (!in) return false;
+    int a = 0, b = 0;
+    char sep = 0;
+    if (!(in >> a >> sep >> b) || sep != 'x' || a < 320 || b < 180) return false;
+    *w = a; *h = b;
+    return true;
+}
+
+void WriteWindowPref(int w, int h) {
+    const std::string path = WindowPrefPath();
+    std::error_code ec;
+    fs::create_directories(fs::path(path).parent_path(), ec);
+    std::ofstream out(path, std::ios::trunc);
+    if (out) out << w << "x" << h << "\n";
+}
+
 NSSize FitStageToScreen(int stage_w, int stage_h) {
     NSScreen *screen = [NSScreen mainScreen];
     const NSRect visible = screen ? [screen visibleFrame] : NSMakeRect(0, 0, 1920, 1080);
@@ -723,6 +751,14 @@ NSSize FitStageToScreen(int stage_w, int stage_h) {
     }
     return NSTerminateNow;
 }
+- (void)windowDidEndLiveResize:(NSNotification *)notification {
+    NSWindow *w = [notification object];
+    if (!w) return;
+    const NSSize content = [[w contentView] frame].size;
+    WriteWindowPref((int)std::lround(content.width), (int)std::lround(content.height));
+    Log(kLogInfo, "mac host: window size " + std::to_string((long long)content.width) + "x" +
+                      std::to_string((long long)content.height) + " remembered");
+}
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
     return YES;
 }
@@ -733,7 +769,7 @@ int main(int argc, char **argv) {
         if (argc < 2 || std::strcmp(argv[1], "--help") == 0) {
             std::fprintf(stderr,
                          "usage: artemis-mac <game-dir|pack.pfs> [--os windows|android]\n"
-                         "  [--save-dir path] [--frames N | --exit-at-frame N]\n"
+                         "  [--save-dir path] [--window WxH] [--frames N | --exit-at-frame N]\n"
                          "  [--tap x,y@frame]... [--key vk@frame]...\n"
                          "  [--load-slot file.dat@frame]... [--movie path@frame]...\n"
                          "  [--dump-layers reason@frame]...\n"
@@ -754,7 +790,8 @@ int main(int argc, char **argv) {
         if (game_path.rfind("--", 0) == 0) return bad("expected game path, got option: " + game_path);
         for (int i = 2; i < argc; ++i) {
             const std::string option = argv[i];
-            if (option != "--os" && option != "--save-dir" && option != "--tap" &&
+            if (option != "--os" && option != "--save-dir" && option != "--window" &&
+                option != "--tap" &&
                 option != "--key" && option != "--load-slot" && option != "--movie" &&
                 option != "--dump-layers" &&
                 option != "--snapshot" &&
@@ -764,7 +801,17 @@ int main(int argc, char **argv) {
             if (i + 1 >= argc || !*argv[i + 1] || std::strncmp(argv[i + 1], "--", 2) == 0)
                 return bad("missing value for " + option);
             const std::string value = argv[++i];
-            if (option == "--os") {
+            if (option == "--window") {
+                const auto x = value.find('x');
+                int w = 0, h = 0;
+                const auto pw = x == std::string::npos ? std::from_chars(value.data(), value.data() + value.size(), w)
+                                                      : std::from_chars(value.data(), value.data() + x, w);
+                const auto ph = x == std::string::npos ? std::from_chars(value.data(), value.data() + value.size(), h)
+                                                      : std::from_chars(value.data() + x + 1, value.data() + value.size(), h);
+                if (x == std::string::npos || pw.ec != std::errc() || ph.ec != std::errc() || w < 320 || h < 180)
+                    return bad("invalid --window: " + value + " (expected WxH, e.g. 1280x720)");
+                g_window_size = {w, h};
+            } else if (option == "--os") {
                 if (value != "windows" && value != "android") return bad("invalid --os: " + value);
                 os = value;
             } else if (option == "--save-dir") {
@@ -883,7 +930,26 @@ int main(int argc, char **argv) {
         ArctAppDelegate *delegate = [[ArctAppDelegate alloc] init];
         [NSApp setDelegate:delegate];
 
-        const NSSize content = FitStageToScreen(engine->stage_w, engine->stage_h);
+        NSSize content = FitStageToScreen(engine->stage_w, engine->stage_h);
+        {
+            int want_w = 0, want_h = 0;
+            const bool asked = g_window_size.first > 0;
+            if (asked ? (want_w = g_window_size.first, want_h = g_window_size.second, true)
+                      : ReadWindowPref(&want_w, &want_h)) {
+                // Keep the stage aspect and fit the screen: the game's layout is
+                // authored for stage_w x stage_h, the window only scales it.
+                const double aspect = (double)engine->stage_w / engine->stage_h;
+                NSScreen *screen = [NSScreen mainScreen];
+                const NSRect vis = screen ? [screen visibleFrame] : NSMakeRect(0, 0, 1920, 1080);
+                const double max_w = vis.size.width - 16, max_h = vis.size.height - 16;
+                double w = (double)want_w, h = w / aspect;
+                if (h > (double)want_h) { h = (double)want_h; w = h * aspect; }
+                if (w > max_w) { w = max_w; h = w / aspect; }
+                if (h > max_h) { h = max_h; w = h * aspect; }
+                content = NSMakeSize(std::max(320.0, std::floor(w)),
+                                     std::max(180.0, std::floor(h)));
+            }
+        }
         const NSRect frame = NSMakeRect(0, 0, content.width, content.height);
         NSWindow *window = [[NSWindow alloc]
             initWithContentRect:frame
