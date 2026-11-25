@@ -122,13 +122,20 @@ public:
     // so UI pieces never pop in.
     struct DecodeJob {
         std::string id, key, file;
+        uint64_t seq = 0;
         std::vector<uint8_t> bytes;
     };
     struct DecodedImage {
         std::string id, key, file;
+        uint64_t seq = 0;
         std::vector<uint8_t> rgba;
         int w = 0, h = 0;
     };
+    // Latest decode request per layer id: a completion from an older request
+    // must be discarded, otherwise a slow decode of the previous image lands on
+    // the layer after the game already switched it (stale CG ghosting).
+    std::unordered_map<std::string, uint64_t> layer_decode_seq_;
+    uint64_t decode_seq_ = 0;
     bool async_decode_ = false;
     std::thread decode_thread_;
     std::mutex decode_mutex_;

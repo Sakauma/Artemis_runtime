@@ -364,6 +364,19 @@ struct Engine {
 
     bool Presented() const { return presented; }
 
+    void LogRenderState() {
+        if (!ctx) return;
+        GLint vp[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_VIEWPORT, vp);
+        auto &comp = ctx->compositor();
+        Log(kLogInfo, "render-state: fb=" + std::to_string((int)fb_w) + "x" +
+                          std::to_string((int)fb_h) + " stage=" + std::to_string(stage_w) + "x" +
+                          std::to_string(stage_h) + " scale=" + std::to_string(comp.DisplayScale()) +
+                          " renderScale=" + std::to_string(comp.RenderScale()) +
+                          " blitViewport=" + std::to_string(vp[0]) + "," + std::to_string(vp[1]) +
+                          " " + std::to_string(vp[2]) + "x" + std::to_string(vp[3]));
+    }
+
     void Present() {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glDisable(GL_SCISSOR_TEST);
@@ -524,6 +537,8 @@ struct Engine {
                 ctx->compositor().PendingAnimationMs(now) > 0 ||
                 ctx->compositor().TransitionActive() ||
                 ctx->compositor().PendingTextMs(now) > 0;
+            static int host_diag = 0;
+            if (++host_diag % 300 == 1) LogRenderState();
             if (drawn_rev != ctx->compositor().Revision() || animating) {
                 Present();
                 presented = true;

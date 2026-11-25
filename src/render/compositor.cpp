@@ -1451,7 +1451,7 @@ void Compositor::EnsureDecodeWorker() {
             job.bytes.shrink_to_fit();
             if (!pixels) continue;
             DecodedImage done;
-            done.id = job.id; done.key = job.key; done.file = job.file;
+            done.id = job.id; done.key = job.key; done.file = job.file; done.seq = job.seq;
             done.w = w; done.h = h;
             done.rgba.assign(pixels, pixels + (size_t)w * h * 4);
             stbi_image_free(pixels);
@@ -1473,6 +1473,8 @@ void Compositor::DrainDecodedImages() {
         finished.swap(decode_done_);
     }
     for (auto &done : finished) {
+        const auto want = layer_decode_seq_.find(done.id);
+        if (want != layer_decode_seq_.end() && want->second != done.seq) continue;  // stale
         const uint32_t bytes = (uint32_t)done.rgba.size();
         if (bytes) {
             CachedImage &slot = image_cache_[done.key];
@@ -1544,12 +1546,13 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
     }
     // Large images decode off-thread (ARTC_ASYNC_DECODE=1): the layer appears
     // one or two frames later instead of stalling the frame for 20-30 ms.
-    // On by default: a scene change loads 2-3 large CGs and each sync decode
-    // stalled the frame for 20-30 ms. ARTC_ASYNC_DECODE=0 restores the old
-    // path for A/B tests.
+    // Off by default again: out-of-order completions put the previous image
+    // back on a layer that had already switched (stale CG ghosting). The
+    // sequence guard above should fix that; ARTC_ASYNC_DECODE=1 re-enables it
+    // for A/B testing while the fix is verified.
     async_decode_ = [] {
         const char *v = std::getenv("ARTC_ASYNC_DECODE");
-        return !(v && *v == '0');
+        return v && *v == '1';
     }();
     if (async_decode_ && bytes.size() > 120000) {
         EnsureDecodeWorker();
@@ -1557,6 +1560,8 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
             std::lock_guard<std::mutex> lock(decode_mutex_);
             DecodeJob job;
             job.id = id; job.key = cache_key; job.file = file;
+            job.seq = ++decode_seq_;
+            layer_decode_seq_[id] = job.seq;
             job.bytes = bytes;
             decode_jobs_.push_back(std::move(job));
         }
