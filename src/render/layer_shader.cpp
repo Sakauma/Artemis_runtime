@@ -159,6 +159,13 @@ void LayerShaders::Quad(uint32_t p,const Surface& target,int w,int h,bool top_do
     glDrawArrays(GL_TRIANGLE_STRIP,0,4);
 }
 uint32_t LayerShaders::Begin(size_t depth,int w,int h,uint32_t parent,bool top_down) {
+    if (std::getenv("ARTC_EFFECT_TRACE")) {
+        GLint vp[4] = {0,0,0,0}; glGetIntegerv(GL_VIEWPORT, vp);
+        Log(kLogInfo, "effect-trace: begin depth=" + std::to_string(depth) + " size=" +
+                          std::to_string(w) + "x" + std::to_string(h) + " parent=" +
+                          std::to_string(parent) + " vp=" + std::to_string(vp[2]) + "x" +
+                          std::to_string(vp[3]));
+    }
     if(depth>=32)return 0;
     if(groups_.size()<=depth)groups_.resize(depth+1);
     auto& g=groups_[depth];
@@ -173,7 +180,7 @@ uint32_t LayerShaders::Begin(size_t depth,int w,int h,uint32_t parent,bool top_d
 }
 bool LayerShaders::End(size_t depth,const LayerEffect& effect,uint32_t parent,bool top_down,
                        float opacity,const std::vector<std::pair<std::string,uint32_t>>& textures,const LayerCoverage& coverage,
-                       int parent_w, int parent_h) {
+                       int parent_w, int parent_h, int stage_w, int stage_h) {
     auto& g=groups_.at(depth);
     glDisable(GL_BLEND);glUseProgram(copy_);Uniform(copy_,"flip",0);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,g.raw.texture);
@@ -268,7 +275,11 @@ bool LayerShaders::End(size_t depth,const LayerEffect& effect,uint32_t parent,bo
         glUniform1i(glGetUniformLocation(p,"artc_fore"),0);
         glActiveTexture(GL_TEXTURE1);glBindTexture(GL_TEXTURE_2D,coverage.mask?coverage.mask:white_);
         glUniform1i(glGetUniformLocation(p,"artc_mask"),1);
-        glUniform2f(glGetUniformLocation(p,"artc_stage"),g.width,g.height);
+        // Stage-space, not target pixels: the inverse transform maps stage
+        // coordinates, so a supersampled target must not scale this uniform.
+        glUniform2f(glGetUniformLocation(p,"artc_stage"),
+                    (float)(stage_w > 0 ? stage_w : g.width),
+                    (float)(stage_h > 0 ? stage_h : g.height));
         glUniformMatrix3fv(glGetUniformLocation(p,"artc_inverse"),1,GL_FALSE,coverage.inverse);
         glUniform4fv(glGetUniformLocation(p,"artc_rect"),1,coverage.rect);
         glUniform2f(glGetUniformLocation(p,"artc_mask_size"),std::max(1,coverage.mask_width),std::max(1,coverage.mask_height));

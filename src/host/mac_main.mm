@@ -369,6 +369,9 @@ struct Engine {
         glClearColor(0.f, 0.f, 0.f, 1.f);
         glClear(GL_COLOR_BUFFER_BIT);
         const float s = std::min(fb_w / stage_w, fb_h / stage_h);
+        // Supersample only when the drawable has more pixels than the stage
+        // (Retina); a small window renders at 1x and stays cheap.
+        ctx->compositor().SetDisplayScale(s);
         const int vw = (int)(stage_w * s), vh = (int)(stage_h * s);
         const int vx = ((int)fb_w - vw) / 2, vy = ((int)fb_h - vh) / 2;
         glViewport(vx, vy, vw, vh);

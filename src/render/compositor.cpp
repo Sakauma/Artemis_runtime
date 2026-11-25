@@ -38,23 +38,26 @@ namespace artc {
 // Supersampled stage: ARTC_RENDER_SCALE=2 renders the whole scene at twice
 // the authored 1600x900 (Retina backing is ~1.8x) so glyphs rasterized at the
 // same multiple stay sharp when the window shows the stage scaled down.
-float RenderScale() {
-    static const float scale = [] {
-        const char *env = std::getenv("ARTC_RENDER_SCALE");
-        const double v = env ? std::atof(env) : 1.0;
-        return (float)std::clamp(v, 1.0, 3.0);
+// Environment override wins (A/B tests); otherwise follow the display so a
+// Retina window supersamples and a small window does not.
+float Compositor::GlyphScale() const {
+    static const float env_scale = [] {
+        const char *env = std::getenv("ARTC_TEXT_SCALE");
+        return (float)(env ? std::atof(env) : 0.0);
     }();
-    return scale;
+    return env_scale > 0.0f ? std::clamp(env_scale, 1.0f, 3.0f) : RenderScale();
 }
 
-float GlyphRasterScale() {
-    static const float scale = [] {
-        if (const char *env = std::getenv("ARTC_TEXT_SCALE"))
-            return (float)std::clamp(std::atof(env), 1.0, 3.0);
-        return RenderScale();
+float Compositor::RenderScale() const {
+    static const float env_scale = [] {
+        const char *env = std::getenv("ARTC_RENDER_SCALE");
+        return (float)(env ? std::atof(env) : 0.0);
     }();
-    return scale;
+    const float base = env_scale > 0.0f ? env_scale : display_scale_;
+    return std::clamp(base, 1.0f, 2.5f);
 }
+
+
 namespace {
 bool InLayerTree(std::string_view root,std::string_view id) {
     return id==root || (id.size()>root.size() && id.substr(0,root.size())==root && id[root.size()]=='.');
@@ -1983,7 +1986,7 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         for (size_t k = 0; k < glyphs.size(); ++k) {
             if (lx[k] < 0) continue;
             const float gs = k < base_count ? scale : ruby_scale;
-            const float rs = GlyphRasterScale();
+            const float rs = GlyphScale();
             const auto *cell = glyph_atlas_.Lookup(
                 info, {glyphs[k], font_generation_, gs * rs,
                        (int)std::lround((double)outline * (double)rs),
@@ -1996,7 +1999,7 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
             g.order=k;
             for(const auto& r:ruby_groups) if(k>=r.glyph_first && k<r.glyph_last) g.order=r.first;
             const float glyph_baseline=k<base_count ? baseline : outline+number("spacetop",0)+ascent*ruby_scale;
-            const float inv = 1.0f / GlyphRasterScale();
+            const float inv = 1.0f / GlyphScale();
             g.x=lx[k]+cell->xoff*inv+shift;
             g.y=glyph_baseline+ly[k]*line_h+cell->yoff*inv-outline;
             g.w=cell->w*inv; g.h=cell->h*inv;
@@ -2237,6 +2240,10 @@ void Compositor::Draw() {
     glGetIntegerv(GL_VIEWPORT, viewport);
     const int fbo_w = std::max(1, (int)std::lround(stage_w_ * RenderScale()));
     const int fbo_h = std::max(1, (int)std::lround(stage_h_ * RenderScale()));
+    if (scene_fbo_ && (scene_fbo_w_ != fbo_w || scene_fbo_h_ != fbo_h)) {
+        glDeleteFramebuffers(1, &scene_fbo_); scene_fbo_ = 0;
+        if (scene_tex_) { glDeleteTextures(1, &scene_tex_); scene_tex_ = 0; }
+    }
     if (!scene_fbo_) {
         glGenTextures(1, &scene_tex_);
         glBindTexture(GL_TEXTURE_2D, scene_tex_);
@@ -2256,6 +2263,7 @@ void Compositor::Draw() {
             glBindFramebuffer(GL_FRAMEBUFFER, target);
             return;
         }
+        scene_fbo_w_ = fbo_w; scene_fbo_h_ = fbo_h;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, scene_fbo_);
     glViewport(0, 0, fbo_w, fbo_h);
@@ -2405,10 +2413,26 @@ void Compositor::Draw() {
             const auto transform=EffectiveTransform(*l);
             if(!transform.visible || transform.alpha<=0){++i;continue;}
             size_t next=i+1;
-            if(l->effect.Active()) {
+            static const bool skip_effects = [] {
+                const char *v = std::getenv("ARTC_NO_EFFECTS");
+                return v && *v == '1';
+            }();
+            if(l->effect.Active() && !skip_effects) {
                 while(next<last && IsStrictDescendant(l->id,sorted[next]->id))++next;
-                const auto intermediate=shaders_.Begin(depth,stage_w_,stage_h_,target,top_down);
+                // Effect targets follow the parent's real size so a
+                // supersampled scene FBO composites 1:1 (a stage-sized capture
+                // copied only the bottom-left region of the frame).
+                const int parent_w = target == scene_fbo_ ? fbo_w : stage_w_;
+                const int parent_h = target == scene_fbo_ ? fbo_h : stage_h_;
+                const auto intermediate=shaders_.Begin(depth,parent_w,parent_h,target,top_down);
                 if(intermediate) {
+                    if (std::getenv("ARTC_EFFECT_TRACE")) {
+                        GLint vp[4] = {0,0,0,0}; glGetIntegerv(GL_VIEWPORT, vp);
+                        Log(kLogInfo, "effect-trace: after-begin depth=" + std::to_string(depth) +
+                                          " target=" + std::to_string(intermediate) + " vp=" +
+                                          std::to_string(vp[2]) + "x" + std::to_string(vp[3]) +
+                                          " parent=" + std::to_string(parent_w) + "x" + std::to_string(parent_h));
+                    }
                     draw_leaf(l,transform,transform.alpha,true);
                     draw_range(i+1,next,depth+1,intermediate,true,transform.alpha);
                     LayerCoverage coverage;
@@ -2448,7 +2472,8 @@ void Compositor::Draw() {
                     else glViewport(0, 0, stage_w_, stage_h_);
                     shaders_.End(depth,l->effect,target,top_down,transform.alpha/inherited,textures,coverage,
                                  target == scene_fbo_ ? fbo_w : stage_w_,
-                                 target == scene_fbo_ ? fbo_h : stage_h_);
+                                 target == scene_fbo_ ? fbo_h : stage_h_,
+                                 stage_w_, stage_h_);
                     i=next;continue;
                 }
             }

@@ -139,6 +139,14 @@ public:
     void EnsureDecodeWorker();
     void DrainDecodedImages();
 
+    // Supersample the stage when the window has more physical pixels than the
+    // authored stage (Retina): RenderScale() then exceeds 1 and both the scene
+    // FBO and the glyph raster follow it.
+    void SetDisplayScale(float s) { display_scale_ = s; }
+    float RenderScale() const;
+    // Glyph raster multiple (ARTC_TEXT_SCALE overrides the display scale).
+    float GlyphScale() const;
+
     // Debug: log every layer's geometry/visibility (host --dump-layers hook).
     void DumpLayers(const char* reason) const;
     // Record the [video] source behind a decoded-frame layer so checkpoints can
@@ -532,6 +540,8 @@ private:
     // Increments on every real font switch; part of the glyph atlas key so
     // cells from different faces coexist instead of invalidating each other.
     uint32_t font_generation_ = 1;
+    float display_scale_ = 1.0f;
+    int scene_fbo_w_ = 0, scene_fbo_h_ = 0;
     void *font_info_ = nullptr;
     bool font_ready_ = false;
 
