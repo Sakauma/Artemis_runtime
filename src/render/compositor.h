@@ -131,6 +131,16 @@ public:
         std::vector<uint8_t> rgba;
         int w = 0, h = 0;
     };
+    // Pending async request per layer id, with a synchronous fallback so a
+    // layer is never left empty and a slow decode can never outlive the request.
+    struct PendingDecode {
+        uint64_t seq = 0;
+        int frames_left = 0;
+        std::string key, file;
+        std::vector<uint8_t> bytes;
+    };
+    std::unordered_map<std::string, PendingDecode> pending_decodes_;
+
     // Latest decode request per layer id: a completion from an older request
     // must be discarded, otherwise a slow decode of the previous image lands on
     // the layer after the game already switched it (stale CG ghosting).

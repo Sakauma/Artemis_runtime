@@ -1475,6 +1475,7 @@ void Compositor::DrainDecodedImages() {
     for (auto &done : finished) {
         const auto want = layer_decode_seq_.find(done.id);
         if (want != layer_decode_seq_.end() && want->second != done.seq) continue;  // stale
+        pending_decodes_.erase(done.id);
         const uint32_t bytes = (uint32_t)done.rgba.size();
         if (bytes) {
             CachedImage &slot = image_cache_[done.key];
@@ -1546,13 +1547,12 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
     }
     // Large images decode off-thread (ARTC_ASYNC_DECODE=1): the layer appears
     // one or two frames later instead of stalling the frame for 20-30 ms.
-    // Off by default again: out-of-order completions put the previous image
-    // back on a layer that had already switched (stale CG ghosting). The
-    // sequence guard above should fix that; ARTC_ASYNC_DECODE=1 re-enables it
-    // for A/B testing while the fix is verified.
+    // On by default with two guards: a stale completion is dropped, and a
+    // request older than a few frames is decoded synchronously as a fallback,
+    // so a layer can neither keep the previous image nor stay empty.
     async_decode_ = [] {
         const char *v = std::getenv("ARTC_ASYNC_DECODE");
-        return v && *v == '1';
+        return !(v && *v == '0');
     }();
     if (async_decode_ && bytes.size() > 120000) {
         EnsureDecodeWorker();
@@ -1562,6 +1562,13 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
             job.id = id; job.key = cache_key; job.file = file;
             job.seq = ++decode_seq_;
             layer_decode_seq_[id] = job.seq;
+            PendingDecode pending;
+            pending.seq = job.seq;
+            pending.frames_left = 5;
+            pending.key = cache_key;
+            pending.file = file;
+            pending.bytes = bytes;
+            pending_decodes_[id] = std::move(pending);
             job.bytes = bytes;
             decode_jobs_.push_back(std::move(job));
         }
@@ -2239,6 +2246,33 @@ void Compositor::DumpLayers(const char* reason) const {
 void Compositor::Draw() {
     if (!gl_ready_) return;
     DrainDecodedImages();
+    // Fallback: a request that has not completed within a few frames is decoded
+    // now (this frame pays for it) so the layer shows the right image.
+    if (async_decode_ && !pending_decodes_.empty()) {
+        for (auto it = pending_decodes_.begin(); it != pending_decodes_.end();) {
+            if (--it->second.frames_left > 0) { ++it; continue; }
+            DecodedImage done;
+            done.id = it->first; done.key = it->second.key; done.file = it->second.file;
+            done.seq = it->second.seq;
+            int w = 0, h = 0, channels = 0;
+            if (uint8_t *px = stbi_load_from_memory(it->second.bytes.data(),
+                                                    (int)it->second.bytes.size(), &w, &h, &channels, 4)) {
+                done.w = w; done.h = h;
+                done.rgba.assign(px, px + (size_t)w * h * 4);
+                stbi_image_free(px);
+                Log(kLogDebug, "lyc: async fallback decode " + it->second.file);
+                std::vector<DecodedImage> one;
+                one.push_back(std::move(done));
+                {
+                    std::lock_guard<std::mutex> lock(decode_mutex_);
+                    decode_done_.push_back(std::move(one.front()));
+                }
+            }
+            it = pending_decodes_.erase(it);
+        }
+        // Upload whatever the fallback produced in this same frame.
+        DrainDecodedImages();
+    }
 
     GLint target = 0, viewport[4];
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
