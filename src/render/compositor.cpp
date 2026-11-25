@@ -1432,6 +1432,48 @@ void Compositor::DropGlyphGl() {
     glyph_atlas_.Invalidate();
 }
 
+// Read only the image dimensions (PNG/JPEG/BMP headers). The async path needs
+// the real size immediately: scripts position a layer right after lyc using
+// get_layer_info, and a 0x0 placeholder made them centre it wrongly (the layer
+// stayed misaligned after the texture arrived).
+static bool PeekImageSize(const std::vector<uint8_t> &bytes, int *w, int *h) {
+    if (bytes.size() < 32) return false;
+    const uint8_t *p = bytes.data();
+    // PNG: 8-byte signature, then IHDR with big-endian width/height.
+    if (p[0] == 0x89 && p[1] == 'P' && p[2] == 'N' && p[3] == 'G') {
+        const uint32_t iw = ((uint32_t)p[16] << 24) | ((uint32_t)p[17] << 16) | ((uint32_t)p[18] << 8) | p[19];
+        const uint32_t ih = ((uint32_t)p[20] << 24) | ((uint32_t)p[21] << 16) | ((uint32_t)p[22] << 8) | p[23];
+        if (iw && ih && iw < 65536 && ih < 65536) { *w = (int)iw; *h = (int)ih; return true; }
+        return false;
+    }
+    // BMP: BITMAPINFOHEADER (or v4/v5) at offset 14.
+    if (p[0] == 'B' && p[1] == 'M' && bytes.size() >= 26) {
+        const int32_t bw = (int32_t)((uint32_t)p[18] | ((uint32_t)p[19] << 8) | ((uint32_t)p[20] << 16) | ((uint32_t)p[21] << 24));
+        const int32_t bh = (int32_t)((uint32_t)p[22] | ((uint32_t)p[23] << 8) | ((uint32_t)p[24] << 16) | ((uint32_t)p[25] << 24));
+        if (bw > 0 && bh != 0) { *w = bw; *h = bh < 0 ? -bh : bh; return true; }
+        return false;
+    }
+    // JPEG: walk the segments to the first SOFn frame header.
+    if (p[0] == 0xFF && p[1] == 0xD8) {
+        size_t i = 2;
+        while (i + 9 < bytes.size()) {
+            if (p[i] != 0xFF) { ++i; continue; }
+            const uint8_t marker = p[i + 1];
+            if (marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
+            const size_t len = ((size_t)p[i + 2] << 8) | p[i + 3];
+            if (len < 2) return false;
+            if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+                const int ih = ((int)p[i + 5] << 8) | p[i + 6];
+                const int iw = ((int)p[i + 7] << 8) | p[i + 8];
+                if (iw > 0 && ih > 0) { *w = iw; *h = ih; return true; }
+                return false;
+            }
+            i += 2 + len;
+        }
+    }
+    return false;
+}
+
 void Compositor::EnsureDecodeWorker() {
     if (!async_decode_ || decode_thread_.joinable()) return;
     decode_thread_ = std::thread([this] {
@@ -1573,12 +1615,20 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
             decode_jobs_.push_back(std::move(job));
         }
         decode_cv_.notify_one();
-        // Placeholder layer: the texture arrives in DrainDecodedImages().
+        // Placeholder layer: the texture arrives in DrainDecodedImages(). Keep
+        // the REAL pixel size (peeked from the header) because scripts position
+        // the layer right after lyc from get_layer_info; 0x0 made them anchor
+        // wrongly and the layer stayed misaligned once the texture arrived.
+        int peek_w = 0, peek_h = 0;
+        const bool have_size = PeekImageSize(bytes, &peek_w, &peek_h);
         bool placed = false;
         for (auto &l : layers_) {
             if (l.id != id) continue;
             if (l.texture) { glDeleteTextures(1, &l.texture); l.texture = 0; }
-            l.tex_w = l.tex_h = 0; l.w = l.h = 0;
+            l.tex_w = have_size ? peek_w : 0;
+            l.tex_h = have_size ? peek_h : 0;
+            l.w = (float)l.tex_w;
+            l.h = (float)l.tex_h;
             l.source_file = file;
             l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
             l.glyphs.clear(); l.text.clear();
