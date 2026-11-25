@@ -172,11 +172,14 @@ uint32_t LayerShaders::Begin(size_t depth,int w,int h,uint32_t parent,bool top_d
     return g.raw.fbo;
 }
 bool LayerShaders::End(size_t depth,const LayerEffect& effect,uint32_t parent,bool top_down,
-                       float opacity,const std::vector<std::pair<std::string,uint32_t>>& textures,const LayerCoverage& coverage) {
+                       float opacity,const std::vector<std::pair<std::string,uint32_t>>& textures,const LayerCoverage& coverage,
+                       int parent_w, int parent_h) {
     auto& g=groups_.at(depth);
     glDisable(GL_BLEND);glUseProgram(copy_);Uniform(copy_,"flip",0);
     glActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,g.raw.texture);
-    Quad(copy_,g.fore,g.width,g.height,true);
+    // Composite into the parent at the PARENT's size: with a supersampled
+    // scene FBO a stage-sized viewport confined the whole frame to a corner.
+    Quad(copy_,g.fore,parent_w>0?parent_w:g.width,parent_h>0?parent_h:g.height,true);
     uint32_t p=builtin_;
     if(!effect.shader.empty()) {
         auto it=programs_.find(effect.shader);

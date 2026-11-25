@@ -2324,7 +2324,17 @@ void Compositor::Draw() {
                             coverage.clip=false;
                         }
                     }
-                    shaders_.End(depth,l->effect,target,top_down,transform.alpha/inherited,textures,coverage);
+                    // The composite in End() draws the effect texture into the
+                    // parent with the *current* viewport, which Begin() left at
+                    // the effect target's size. Reset it to the parent's first;
+                    // with a supersampled scene FBO a stage-sized viewport put
+                    // the whole frame in a 1600x900 corner.
+                    glBindFramebuffer(GL_FRAMEBUFFER, target);
+                    if (target == scene_fbo_) glViewport(0, 0, fbo_w, fbo_h);
+                    else glViewport(0, 0, stage_w_, stage_h_);
+                    shaders_.End(depth,l->effect,target,top_down,transform.alpha/inherited,textures,coverage,
+                                 target == scene_fbo_ ? fbo_w : stage_w_,
+                                 target == scene_fbo_ ? fbo_h : stage_h_);
                     i=next;continue;
                 }
             }
@@ -2332,6 +2342,14 @@ void Compositor::Draw() {
         }
     };
     {
+        if (std::getenv("ARTC_DRAW_TRACE")) {
+            GLint vp[4];
+            glGetIntegerv(GL_VIEWPORT, vp);
+            Log(kLogInfo, "draw-trace: viewport=" + std::to_string(vp[0]) + "," +
+                              std::to_string(vp[1]) + " " + std::to_string(vp[2]) + "x" +
+                              std::to_string(vp[3]) + " fbo=" + std::to_string(fbo_w) + "x" +
+                              std::to_string(fbo_h));
+        }
         // The layer table is read-only for the whole pass: memoize ancestors.
         const TransformCache transforms(*this);
         draw_range(0,sorted.size(),0,scene_fbo_,false,1);
