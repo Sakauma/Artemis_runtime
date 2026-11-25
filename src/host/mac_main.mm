@@ -101,6 +101,9 @@ struct ScriptedSnapshot {
     long long frame = 0;
 };
 std::vector<ScriptedSnapshot> g_snapshot_list;
+// Dev-only captures of the WINDOW framebuffer (what the display shows), so the
+// final blit can be verified headlessly (--snap-window out.png@frame).
+std::vector<ScriptedSnapshot> g_window_snapshots;
 std::vector<ScriptedSnapshot> g_snapshot_requests;
 long long g_exit_at_frame = 0;  // zero retains the interactive host contract
 
@@ -157,6 +160,7 @@ struct Engine {
     bool exit_requested = false;
     int exit_code = 0;
     std::vector<std::string> pending_snapshots;
+    std::vector<std::string> pending_window_snapshots;
     std::set<std::string> completed_snapshots;
     long long completed_frame = 0;
     bool acceptance_reported = false;
@@ -475,6 +479,14 @@ struct Engine {
                     ++it;
                 }
             }
+            for (auto it = g_window_snapshots.begin(); it != g_window_snapshots.end();) {
+                if (it->frame == g_frame_index) {
+                    pending_window_snapshots.push_back(it->path);
+                    it = g_window_snapshots.erase(it);
+                } else {
+                    ++it;
+                }
+            }
             // Dev-only full-resolution frame snapshots (--snapshot out.png@frame).
             for (auto it = g_snapshot_list.begin(); it != g_snapshot_list.end();) {
                 if (it->frame == g_frame_index) {
@@ -525,6 +537,32 @@ struct Engine {
                     }
                 }
                 pending_snapshots.clear();
+            }
+            if (!pending_window_snapshots.empty()) {
+                const int ww = (int)fb_w, wh = (int)fb_h;
+                std::vector<uint8_t> rgba((size_t)ww * (size_t)wh * 4u, 0);
+                glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                glPixelStorei(GL_PACK_ALIGNMENT, 1);
+                glReadPixels(0, 0, ww, wh, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+                SnapshotImage img;
+                img.width = ww; img.height = wh; img.rgba = std::move(rgba);
+                const size_t stride = (size_t)ww * 4u;
+                for (int y = 0; y < wh / 2; ++y)
+                    std::swap_ranges(img.rgba.begin() + y * stride,
+                                     img.rgba.begin() + (y + 1) * stride,
+                                     img.rgba.begin() + (wh - 1 - y) * stride);
+                std::vector<uint8_t> png;
+                if (img.EncodePng(ww, wh, png)) {
+                    for (const auto &path : pending_window_snapshots) {
+                        if (WriteSnapshot(path, png))
+                            Log(kLogInfo, "mac host: window snapshot -> " + path);
+                        else
+                            Log(kLogError, "mac host: window snapshot write failed: " + path);
+                    }
+                } else {
+                    Log(kLogError, "mac host: window snapshot encode failed");
+                }
+                pending_window_snapshots.clear();
             }
             ctx->lua().EndFrame();
             completed_frame = g_frame_index;
@@ -737,6 +775,35 @@ static bool SaveFrameSnapshot() {
     std::fclose(f);
     Log(kLogInfo, "mac host: snapshot saved -> " + path);
     g_engine->ctx->compositor().DumpLayers("snapshot-key");
+    // Also save what the display actually shows (the presented framebuffer):
+    // a defect in the final blit is invisible in the scene capture.
+    {
+        GLint vp[4] = {0, 0, 0, 0};
+        glGetIntegerv(GL_VIEWPORT, vp);
+        const int ww = (int)g_engine->fb_w, wh = (int)g_engine->fb_h;
+        if (ww > 0 && wh > 0) {
+            std::vector<uint8_t> rgba((size_t)ww * (size_t)wh * 4u, 0);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadPixels(0, 0, ww, wh, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+            const size_t stride = (size_t)ww * 4u;
+            for (int y = 0; y < wh / 2; ++y)
+                std::swap_ranges(rgba.begin() + y * stride, rgba.begin() + (y + 1) * stride,
+                                 rgba.begin() + (wh - 1 - y) * stride);
+            SnapshotImage win;
+            win.width = ww; win.height = wh; win.rgba = std::move(rgba);
+            std::vector<uint8_t> png2;
+            if (win.EncodePng(ww, wh, png2)) {
+                const std::string wpath =
+                    "/tmp/henpri-window-" + std::to_string((long long)time(nullptr)) + ".png";
+                if (FILE *f2 = std::fopen(wpath.c_str(), "wb")) {
+                    std::fwrite(png2.data(), 1, png2.size(), f2);
+                    std::fclose(f2);
+                    Log(kLogInfo, "mac host: window snapshot saved -> " + wpath);
+                }
+            }
+        }
+    }
     return true;
 }
 
@@ -835,6 +902,7 @@ int main(int argc, char **argv) {
                 option != "--key" && option != "--load-slot" && option != "--movie" &&
                 option != "--dump-layers" &&
                 option != "--snapshot" &&
+                option != "--snap-window" &&
                 option != "--frames" &&
                 option != "--exit-at-frame")
                 return bad("unknown option: " + option);
@@ -901,6 +969,12 @@ int main(int argc, char **argv) {
                 if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
                     return bad("invalid --movie: " + value);
                 g_scripted_movies.push_back({value.substr(0, at), frame});
+            } else if (option == "--snap-window") {
+                const auto at = value.rfind('@');
+                long long frame = 0;
+                if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
+                    return bad("invalid --snap-window: " + value);
+                g_window_snapshots.push_back({value.substr(0, at), frame});
             } else if (option == "--snapshot") {
                 long long frame = 0;
                 const auto at = value.rfind('@');
