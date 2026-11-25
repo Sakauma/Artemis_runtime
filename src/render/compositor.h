@@ -16,6 +16,10 @@
 #include "util/text.h"
 #include <functional>
 #include <map>
+#include <deque>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
 #include <string>
 #include <unordered_map>
 #include <string_view>
@@ -111,6 +115,29 @@ public:
     std::unordered_map<std::string, CachedImage> image_cache_;
     size_t image_cache_bytes_ = 0;
     uint64_t image_cache_tick_ = 0;
+
+    // Asynchronous decode (ARTC_ASYNC_DECODE=1): a large image is decoded on a
+    // worker thread while the frame continues; the texture is uploaded on the
+    // next Draw and attached to the layer by id. Small images stay synchronous
+    // so UI pieces never pop in.
+    struct DecodeJob {
+        std::string id, key, file;
+        std::vector<uint8_t> bytes;
+    };
+    struct DecodedImage {
+        std::string id, key, file;
+        std::vector<uint8_t> rgba;
+        int w = 0, h = 0;
+    };
+    bool async_decode_ = false;
+    std::thread decode_thread_;
+    std::mutex decode_mutex_;
+    std::condition_variable decode_cv_;
+    std::deque<DecodeJob> decode_jobs_;
+    std::vector<DecodedImage> decode_done_;
+    bool decode_stop_ = false;
+    void EnsureDecodeWorker();
+    void DrainDecodedImages();
 
     // Debug: log every layer's geometry/visibility (host --dump-layers hook).
     void DumpLayers(const char* reason) const;

@@ -1429,6 +1429,71 @@ void Compositor::DropGlyphGl() {
     glyph_atlas_.Invalidate();
 }
 
+void Compositor::EnsureDecodeWorker() {
+    if (!async_decode_ || decode_thread_.joinable()) return;
+    decode_thread_ = std::thread([this] {
+        for (;;) {
+            DecodeJob job;
+            {
+                std::unique_lock<std::mutex> lock(decode_mutex_);
+                decode_cv_.wait(lock, [this] { return decode_stop_ || !decode_jobs_.empty(); });
+                if (decode_stop_ && decode_jobs_.empty()) return;
+                job = std::move(decode_jobs_.front());
+                decode_jobs_.pop_front();
+            }
+            int w = 0, h = 0, channels = 0;
+            uint8_t *pixels = stbi_load_from_memory(job.bytes.data(), (int)job.bytes.size(),
+                                                    &w, &h, &channels, 4);
+            job.bytes.clear();
+            job.bytes.shrink_to_fit();
+            if (!pixels) continue;
+            DecodedImage done;
+            done.id = job.id; done.key = job.key; done.file = job.file;
+            done.w = w; done.h = h;
+            done.rgba.assign(pixels, pixels + (size_t)w * h * 4);
+            stbi_image_free(pixels);
+            {
+                std::lock_guard<std::mutex> lock(decode_mutex_);
+                decode_done_.push_back(std::move(done));
+            }
+        }
+    });
+}
+
+// Upload finished decodes on the GL thread and attach them to their layers.
+void Compositor::DrainDecodedImages() {
+    if (!async_decode_) return;
+    std::vector<DecodedImage> finished;
+    {
+        std::lock_guard<std::mutex> lock(decode_mutex_);
+        if (decode_done_.empty()) return;
+        finished.swap(decode_done_);
+    }
+    for (auto &done : finished) {
+        const uint32_t bytes = (uint32_t)done.rgba.size();
+        if (bytes) {
+            CachedImage &slot = image_cache_[done.key];
+            image_cache_bytes_ -= slot.rgba.size();
+            slot.rgba = done.rgba; slot.w = done.w; slot.h = done.h; slot.stamp = ++image_cache_tick_;
+            image_cache_bytes_ += slot.rgba.size();
+        }
+        uint32_t tex = CreateTexture(done.rgba.data(), done.w, done.h);
+        if (!tex) continue;
+        for (auto &l : layers_) {
+            if (l.id != done.id) continue;
+            if (l.texture) glDeleteTextures(1, &l.texture);
+            l.texture = tex; l.tex_w = done.w; l.tex_h = done.h;
+            l.source_file = done.file;
+            l.w = (float)done.w; l.h = (float)done.h;
+            l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
+            l.content_x = l.content_y = 0;
+            l.glyphs.clear(); l.text.clear();
+            break;
+        }
+        ++revision_;
+    }
+}
+
 bool Compositor::LoadImage(const std::string &id, const std::string &file) {
     ++revision_;
     if (std::getenv("ARTC_LAYER_TRACE")) Log(kLogInfo, "layer-trace: lyc " + id + " file=" + file);
@@ -1473,6 +1538,45 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
             Log(kLogDebug, "lyc: cached new " + cache_key);
             return true;
         }
+    }
+    // Large images decode off-thread (ARTC_ASYNC_DECODE=1): the layer appears
+    // one or two frames later instead of stalling the frame for 20-30 ms.
+    // On by default: a scene change loads 2-3 large CGs and each sync decode
+    // stalled the frame for 20-30 ms. ARTC_ASYNC_DECODE=0 restores the old
+    // path for A/B tests.
+    async_decode_ = [] {
+        const char *v = std::getenv("ARTC_ASYNC_DECODE");
+        return !(v && *v == '0');
+    }();
+    if (async_decode_ && bytes.size() > 120000) {
+        EnsureDecodeWorker();
+        {
+            std::lock_guard<std::mutex> lock(decode_mutex_);
+            DecodeJob job;
+            job.id = id; job.key = cache_key; job.file = file;
+            job.bytes = bytes;
+            decode_jobs_.push_back(std::move(job));
+        }
+        decode_cv_.notify_one();
+        // Placeholder layer: the texture arrives in DrainDecodedImages().
+        bool placed = false;
+        for (auto &l : layers_) {
+            if (l.id != id) continue;
+            if (l.texture) { glDeleteTextures(1, &l.texture); l.texture = 0; }
+            l.tex_w = l.tex_h = 0; l.w = l.h = 0;
+            l.source_file = file;
+            l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
+            l.glyphs.clear(); l.text.clear();
+            placed = true;
+            break;
+        }
+        if (!placed) {
+            Layer nc; nc.id = id; nc.source_file = file;
+            InvalidateLayerIndex();
+            layers_.push_back(std::move(nc));
+        }
+        Log(kLogDebug, "lyc: async decode queued " + cache_key);
+        return true;
     }
     uint8_t *pixels = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &channels, 4);
     if (std::getenv("ARTC_FRAME_TRACE")) {
@@ -2068,6 +2172,15 @@ void Compositor::ReleaseGl() {
 }
 
 void Compositor::Shutdown() {
+    // Join the decode worker before teardown: a joinable std::thread would
+    // terminate the process on destruction.
+    {
+        std::lock_guard<std::mutex> lock(decode_mutex_);
+        decode_stop_ = true;
+        decode_jobs_.clear();
+    }
+    decode_cv_.notify_all();
+    if (decode_thread_.joinable()) decode_thread_.join();
     ReleaseGl();
     delete static_cast<stbtt_fontinfo *>(font_info_);
     font_info_ = nullptr;
@@ -2117,6 +2230,7 @@ void Compositor::DumpLayers(const char* reason) const {
 
 void Compositor::Draw() {
     if (!gl_ready_) return;
+    DrainDecodedImages();
 
     GLint target = 0, viewport[4];
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
