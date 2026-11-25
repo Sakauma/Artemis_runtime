@@ -143,6 +143,7 @@ public:
     // authored stage (Retina): RenderScale() then exceeds 1 and both the scene
     // FBO and the glyph raster follow it.
     void SetDisplayScale(float s) { display_scale_ = s; }
+    float DisplayScale() const { return display_scale_; }
     float RenderScale() const;
     // Glyph raster multiple (ARTC_TEXT_SCALE overrides the display scale).
     float GlyphScale() const;

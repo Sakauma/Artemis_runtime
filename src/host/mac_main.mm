@@ -372,10 +372,24 @@ struct Engine {
         glViewport(0, 0, (GLsizei)fb_w, (GLsizei)fb_h);
         glClearColor(0.f, 0.f, 0.f, 1.f);
         glClear(GL_COLOR_BUFFER_BIT);
-        const float s = std::min(fb_w / stage_w, fb_h / stage_h);
         // Supersample only when the drawable has more pixels than the stage
-        // (Retina); a small window renders at 1x and stays cheap.
-        ctx->compositor().SetDisplayScale(s);
+        // (Retina); a small window renders at 1x and stays cheap. Ignore
+        // degenerate sizes and hysteresis-coarse changes so a transient size
+        // report cannot rebuild the scene FBO back and forth (that shows up as
+        // the picture zooming in and out).
+        const float s = (fb_w >= 64 && fb_h >= 64 && stage_w > 0 && stage_h > 0)
+                            ? std::min(fb_w / stage_w, fb_h / stage_h)
+                            : 1.0f;
+        // Automatic supersampling is opt-in until the presentation path is
+        // proven stable on a live window: ARTC_AUTO_SUPERSAMPLE=1 enables it,
+        // ARTC_RENDER_SCALE=1.8 forces a fixed multiple.
+        static const bool auto_supersample = [] {
+            const char *v = std::getenv("ARTC_AUTO_SUPERSAMPLE");
+            return v && *v == '1';
+        }();
+        if (auto_supersample &&
+            std::abs(std::clamp(s, 1.0f, 2.5f) - ctx->compositor().DisplayScale()) > 0.05f)
+            ctx->compositor().SetDisplayScale(std::clamp(s, 1.0f, 2.5f));
         const int vw = (int)(stage_w * s), vh = (int)(stage_h * s);
         const int vx = ((int)fb_w - vw) / 2, vy = ((int)fb_h - vh) / 2;
         glViewport(vx, vy, vw, vh);
