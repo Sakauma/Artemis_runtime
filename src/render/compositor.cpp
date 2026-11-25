@@ -29,6 +29,32 @@
 #include "util/save_storage.h"
 
 namespace artc {
+
+// Glyph raster supersampling: the stage is authored at 1600x900 but Retina
+// backing stores are ~1.8x larger, so text is upscaled and looks soft. With
+// ARTC_TEXT_SCALE=1.8 the glyph atlas rasterizes at that multiple while the
+// layout and the drawn quads stay in stage units (divide the cell metrics by
+// the same factor), so text stays crisp without moving a pixel.
+// Supersampled stage: ARTC_RENDER_SCALE=2 renders the whole scene at twice
+// the authored 1600x900 (Retina backing is ~1.8x) so glyphs rasterized at the
+// same multiple stay sharp when the window shows the stage scaled down.
+float RenderScale() {
+    static const float scale = [] {
+        const char *env = std::getenv("ARTC_RENDER_SCALE");
+        const double v = env ? std::atof(env) : 1.0;
+        return (float)std::clamp(v, 1.0, 3.0);
+    }();
+    return scale;
+}
+
+float GlyphRasterScale() {
+    static const float scale = [] {
+        if (const char *env = std::getenv("ARTC_TEXT_SCALE"))
+            return (float)std::clamp(std::atof(env), 1.0, 3.0);
+        return RenderScale();
+    }();
+    return scale;
+}
 namespace {
 bool InLayerTree(std::string_view root,std::string_view id) {
     return id==root || (id.size()>root.size() && id.substr(0,root.size())==root && id[root.size()]=='.');
@@ -1562,7 +1588,9 @@ bool Compositor::LoadFont(const std::string &file) {
     font_info_ = info;
     font_ready_ = true;
     // Glyph indices belong to the previous face — cached cells are stale.
-    DropGlyphGl();
+    // Keep previously rasterised cells alive: the glyph key carries the face
+    // id, so old text keeps its pages and new glyphs get fresh cells.
+    ++font_generation_;
     Log(kLogInfo, "font loaded: " + file + " (" + std::to_string(font_data_.size()) + " B)");
     return true;
 }
@@ -1674,8 +1702,11 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     // OS/2 typographic metrics are shorter than the CELL sizing metrics.
     // Effect padding is part of that cell, as it is for horizontal advance.
     // Keep the verified raster scale and first-line baseline unchanged.
-    const float advance_h = size + 2 * outline + shadow +
-        row_top + number("spacebottom", 0);
+    // spacebottom tightens the gap after a line; it must not shrink the line
+    // cell below the glyph height or the raster clips the glyphs (the save
+    // slot's name line: size 22, spacebottom -5 => a 17 px cell cut the text).
+    const float cell_h = size + 2 * outline + shadow + row_top;
+    const float advance_h = cell_h + std::max(0.0f, (float)number("spacebottom", 0));
 
     // UTF-8 → codepoints → glyphs, then two-pass word layout:
     //   pass 1 measures every glyph's advance;
@@ -1848,8 +1879,11 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         for (size_t k = 0; k < glyphs.size(); ++k) {
             if (lx[k] < 0) continue;
             const float gs = k < base_count ? scale : ruby_scale;
+            const float rs = GlyphRasterScale();
             const auto *cell = glyph_atlas_.Lookup(
-                info, {glyphs[k], gs, outline, color, outline_color});
+                info, {glyphs[k], font_generation_, gs * rs,
+                       (int)std::lround((double)outline * (double)rs),
+                       color, outline_color});
             if (!cell) return false; // degenerate cell (legacy failure)
             if (glyph_atlas_.WasReset()) { evicted = true; break; }
             const int free_width=tex_w-2*outline-line_w[ly[k]];
@@ -1858,9 +1892,10 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
             g.order=k;
             for(const auto& r:ruby_groups) if(k>=r.glyph_first && k<r.glyph_last) g.order=r.first;
             const float glyph_baseline=k<base_count ? baseline : outline+number("spacetop",0)+ascent*ruby_scale;
-            g.x=lx[k]+cell->xoff+shift;
-            g.y=glyph_baseline+ly[k]*line_h+cell->yoff-outline;
-            g.w=cell->w; g.h=cell->h;
+            const float inv = 1.0f / GlyphRasterScale();
+            g.x=lx[k]+cell->xoff*inv+shift;
+            g.y=glyph_baseline+ly[k]*line_h+cell->yoff*inv-outline;
+            g.w=cell->w*inv; g.h=cell->h*inv;
             g.u0=cell->u0; g.v0=cell->v0; g.u1=cell->u1; g.v1=cell->v1;
             positioned.push_back(g);
             cells.push_back(cell);
@@ -2043,17 +2078,21 @@ void Compositor::Shutdown() {
 }
 
 bool Compositor::Snapshot(SnapshotImage& output) const {
-    if(!gl_ready_ || !scene_fbo_ || stage_w_<1 || stage_h_<1 || uint64_t(stage_w_)*stage_h_>16777216)return false;
-    SnapshotImage image;image.width=stage_w_;image.height=stage_h_;image.rgba.resize(size_t(stage_w_)*stage_h_*4);
+    if(!gl_ready_ || !scene_fbo_ || stage_w_<1 || stage_h_<1)return false;
+    // The scene FBO may be supersampled (ARTC_RENDER_SCALE); capture it as is.
+    const int snap_w = std::max(1, (int)std::lround(stage_w_ * RenderScale()));
+    const int snap_h = std::max(1, (int)std::lround(stage_h_ * RenderScale()));
+    if (uint64_t(snap_w) * snap_h > 16777216) return false;
+    SnapshotImage image;image.width=snap_w;image.height=snap_h;image.rgba.resize(size_t(snap_w)*snap_h*4);
     GLint framebuffer=0,alignment=0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING,&framebuffer);glGetIntegerv(GL_PACK_ALIGNMENT,&alignment);
     glBindFramebuffer(GL_FRAMEBUFFER,scene_fbo_);glPixelStorei(GL_PACK_ALIGNMENT,1);
-    glReadPixels(0,0,stage_w_,stage_h_,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
+    glReadPixels(0,0,snap_w,snap_h,GL_RGBA,GL_UNSIGNED_BYTE,image.rgba.data());
     const auto error=glGetError();glPixelStorei(GL_PACK_ALIGNMENT,alignment);glBindFramebuffer(GL_FRAMEBUFFER,framebuffer);
     if(error!=GL_NO_ERROR)return false;
-    const size_t stride=size_t(stage_w_)*4;
-    for(int y=0;y<stage_h_/2;++y)
-        std::swap_ranges(image.rgba.begin()+y*stride,image.rgba.begin()+(y+1)*stride,image.rgba.begin()+(stage_h_-1-y)*stride);
+    const size_t stride=size_t(snap_w)*4;
+    for(int y=0;y<snap_h/2;++y)
+        std::swap_ranges(image.rgba.begin()+y*stride,image.rgba.begin()+(y+1)*stride,image.rgba.begin()+(snap_h-1-y)*stride);
     output=std::move(image);return true;
 }
 
@@ -2070,7 +2109,9 @@ void Compositor::DumpLayers(const char* reason) const {
                           " own=" + (l.own_pos ? "1" : "0") +
                           " clip=" + std::to_string(l.u0) + "," + std::to_string(l.v0) + "-" +
                           std::to_string(l.u1) + "," + std::to_string(l.v1) +
-                          " src=" + l.source_file);
+                          " glyphs=" + std::to_string(l.glyphs.size()) +
+                          " src=" + l.source_file + " content=" +
+                          std::to_string(l.content_x) + "," + std::to_string(l.content_y));
     }
 }
 
@@ -2080,10 +2121,12 @@ void Compositor::Draw() {
     GLint target = 0, viewport[4];
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
     glGetIntegerv(GL_VIEWPORT, viewport);
+    const int fbo_w = std::max(1, (int)std::lround(stage_w_ * RenderScale()));
+    const int fbo_h = std::max(1, (int)std::lround(stage_h_ * RenderScale()));
     if (!scene_fbo_) {
         glGenTextures(1, &scene_tex_);
         glBindTexture(GL_TEXTURE_2D, scene_tex_);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, stage_w_, stage_h_, 0,
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, fbo_w, fbo_h, 0,
                      GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -2101,7 +2144,7 @@ void Compositor::Draw() {
         }
     }
     glBindFramebuffer(GL_FRAMEBUFFER, scene_fbo_);
-    glViewport(0, 0, stage_w_, stage_h_);
+    glViewport(0, 0, fbo_w, fbo_h);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
 

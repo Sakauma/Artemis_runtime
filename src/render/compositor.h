@@ -502,6 +502,9 @@ private:
     // font state (stbtt_fontinfo is heap-pimpl'd to keep this header lean)
     std::vector<uint8_t> font_data_;
     std::string font_path_;
+    // Increments on every real font switch; part of the glyph atlas key so
+    // cells from different faces coexist instead of invalidating each other.
+    uint32_t font_generation_ = 1;
     void *font_info_ = nullptr;
     bool font_ready_ = false;
 

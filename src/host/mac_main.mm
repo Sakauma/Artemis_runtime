@@ -716,6 +716,32 @@ NSSize FitStageToScreen(int stage_w, int stage_h) {
 - (void)otherMouseDown:(NSEvent *)event { if (g_engine) g_engine->Key(4, true); }
 - (void)otherMouseUp:(NSEvent *)event { if (g_engine) g_engine->Key(4, false); }
 
+// Save the current frame plus the layer table (menu Cmd+Shift+S and the F12
+// key both call this; F12 is often a media key on Mac laptops, so the menu
+// item is the reliable trigger).
+static bool SaveFrameSnapshot() {
+    if (!g_engine || !g_engine->ctx) return false;
+    SnapshotImage image;
+    std::vector<uint8_t> png;
+    if (!g_engine->ctx->compositor().Snapshot(image) ||
+        !image.EncodePng(image.width, image.height, png))
+        return false;
+    const std::string path =
+        "/tmp/henpri-snap-" + std::to_string((long long)time(nullptr)) + ".png";
+    FILE *f = std::fopen(path.c_str(), "wb");
+    if (!f) return false;
+    std::fwrite(png.data(), 1, png.size(), f);
+    std::fclose(f);
+    Log(kLogInfo, "mac host: snapshot saved -> " + path);
+    g_engine->ctx->compositor().DumpLayers("snapshot-key");
+    return true;
+}
+
+// Menu action lands on the view (first responder) before the app delegate.
+- (void)menuSnapshot:(id)sender {
+    if (!SaveFrameSnapshot()) Log(kLogError, "mac host: menu snapshot failed");
+}
+
 - (void)keyDown:(NSEvent *)event {
     // Cmd chords belong to the menu bar (Cmd+Q, Ctrl+Cmd+F); the engine tracks
     // key edges itself, so auto-repeat must not look like a new press.
@@ -724,6 +750,13 @@ NSSize FitStageToScreen(int stage_w, int stage_h) {
     // F11 toggles full screen (the framework does not bind VK_F11, F12 is its
     // own minimize key), so a galgame-style full-screen toggle is free here.
     if (event.keyCode == 103) { [self.window toggleFullScreen:nil]; return; }
+    // F12: capture the current frame to /tmp so a rendering defect can be
+    // inspected exactly as it appeared on screen (the framework binds F12 to
+    // its own action, so this is opt-in and never reaches the game).
+    if (event.keyCode == 111) {
+        if (!SaveFrameSnapshot()) Log(kLogError, "mac host: F12 snapshot failed");
+        return;
+    }
     const int key = KeyCodeForEvent(event);
     if (key > 0 && g_engine) g_engine->Key(key, true);
 }
@@ -751,6 +784,10 @@ NSSize FitStageToScreen(int stage_w, int stage_h) {
     }
     return NSTerminateNow;
 }
+- (void)menuSnapshot:(id)sender {
+    if (!SaveFrameSnapshot()) Log(kLogError, "mac host: menu snapshot failed");
+}
+
 - (void)windowDidEndLiveResize:(NSNotification *)notification {
     NSWindow *w = [notification object];
     if (!w) return;
@@ -919,6 +956,11 @@ int main(int argc, char **argv) {
             NSMenuItem *view_item = [[NSMenuItem alloc] init];
             [menubar addItem:view_item];
             NSMenu *view_menu = [[NSMenu alloc] initWithTitle:@"View"];
+            NSMenuItem *shot = [view_menu addItemWithTitle:@"保存当前画面（⌘⇧S）"
+                                                    action:@selector(menuSnapshot:)
+                                             keyEquivalent:@"s"];
+            [shot setKeyEquivalentModifierMask:(NSEventModifierFlagCommand |
+                                                NSEventModifierFlagShift)];
             NSMenuItem *full = [view_menu addItemWithTitle:@"Enter Full Screen"
                                                    action:@selector(toggleFullScreen:)
                                             keyEquivalent:@"f"];

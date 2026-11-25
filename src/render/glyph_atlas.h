@@ -26,12 +26,18 @@ class GlyphAtlas {
 public:
     struct Key {
         int glyph = 0;             // font glyph index (font changes invalidate)
+        // Which loaded face produced this glyph. Several faces are live at
+        // once (the save UI alternates a Latin face and a CJK face per slot),
+        // and dropping the atlas on every face switch left already-drawn text
+        // pointing at deleted pages — visibly wrong characters on screen.
+        uint32_t face = 0;
         float scale = 0;           // stbtt pixel scale (main or ruby)
         int outline = 0;           // outline radius in pixels
         uint32_t color = 0;        // fill 0xRRGGBB
         uint32_t outline_color = 0;
         bool operator<(const Key &o) const {
             if (glyph != o.glyph) return glyph < o.glyph;
+            if (face != o.face) return face < o.face;
             if (scale != o.scale) return scale < o.scale;
             if (outline != o.outline) return outline < o.outline;
             if (color != o.color) return color < o.color;
