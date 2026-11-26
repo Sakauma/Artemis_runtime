@@ -544,6 +544,9 @@ struct Engine {
         Step();
         if (ctx && ctx->Started()) {
             ctx->compositor().Update(ctx->lua().NowMs());
+            // Decodes finish on the pool; upload them here, before the redraw
+            // decision, so a tick that does not redraw still drains them.
+            ctx->compositor().FlushPendingDecodes();
             // Redraw gate (T2-2): a fully static scene skips clear+draw.
             const double now = ctx->lua().NowMs();
             const bool animating =

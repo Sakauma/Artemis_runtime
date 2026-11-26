@@ -1512,7 +1512,12 @@ void Compositor::DecodeWorkerLoop() {
                 Log(kLogInfo, "slow-decode: " + std::to_string((long long)ms) + " ms " +
                                   std::to_string(w) + "x" + std::to_string(h) + " " + job.file);
         }
-        if (!pixels) Log(kLogWarn, "lyc: decode failed: " + job.file);
+        if (!pixels) {
+            Log(kLogWarn, "lyc: decode failed: " + job.file);
+            std::lock_guard<std::mutex> lock(decode_mutex_);
+            decode_inflight_.erase(job.key);
+            decode_waiters_.erase(job.key);
+        }
         {
             std::lock_guard<std::mutex> lock(decode_mutex_);
             if (pixels) {
@@ -1550,27 +1555,56 @@ void Compositor::CacheDecodedImage(const std::string &key, const uint8_t *rgba, 
     image_cache_bytes_ += bytes;
 }
 
+// Cache a finished decode by move (no copy of the pixels) and return the slot
+// holding it, or null when the image is too big for the budget. Every finished
+// decode goes through here, even one a newer request superseded: the E-mote
+// character alternates two sibling body sheets and a layer only keeps the last
+// one, so without this the other sheet would be decoded again on every single
+// frame it is asked for (15-20 ms each) — the stutter comes straight back.
+Compositor::CachedImage *Compositor::TakeDecodedImage(const std::string &key,
+                                                     std::vector<uint8_t> &&rgba, int w, int h) {
+    constexpr size_t kBudget = 128u * 1024u * 1024u;
+    const size_t bytes = rgba.size();
+    if (!bytes || bytes > kBudget) return nullptr;
+    image_cache_tick_++;
+    while (image_cache_bytes_ + bytes > kBudget && !image_cache_.empty()) {
+        auto oldest = image_cache_.begin();
+        for (auto it = image_cache_.begin(); it != image_cache_.end(); ++it)
+            if (it->second.stamp < oldest->second.stamp) oldest = it;
+        if (std::getenv("ARTC_LAYER_TRACE"))
+            Log(kLogInfo, "layer-trace: cache-evict " + oldest->first + " " +
+                              std::to_string(oldest->second.rgba.size() / 1024) + "K total=" +
+                              std::to_string(image_cache_bytes_ / (1024 * 1024)) + "M");
+        image_cache_bytes_ -= oldest->second.rgba.size();
+        image_cache_.erase(oldest);
+    }
+    CachedImage &slot = image_cache_[key];
+    image_cache_bytes_ -= slot.rgba.size();
+    slot.rgba = std::move(rgba);
+    slot.w = w; slot.h = h; slot.stamp = image_cache_tick_;
+    image_cache_bytes_ += slot.rgba.size();
+    if (std::getenv("ARTC_LAYER_TRACE"))
+        Log(kLogInfo, "layer-trace: cache-in " + key + " " + std::to_string(bytes / 1024) +
+                          "K total=" + std::to_string(image_cache_bytes_ / (1024 * 1024)) + "M");
+    return &slot;
+}
+
 // Upload one finished decode on the GL thread and attach the texture to its
 // layer. Shared by the async drain and the parallel frame barrier, so both land
 // on exactly the state the inline path produced.
-bool Compositor::ApplyDecodedImage(DecodedImage &done) {
-    if (done.w <= 0 || done.h <= 0) return false;
-    const size_t rgba_bytes = (size_t)done.w * (size_t)done.h * 4u;
-    if (done.rgba.size() < rgba_bytes) return false;
-    CacheDecodedImage(done.key, done.rgba.data(), done.w, done.h, rgba_bytes);
-    uint32_t tex = CreateTexture(done.rgba.data(), done.w, done.h);
-    done.rgba.clear();
-    done.rgba.shrink_to_fit();   // a 1600x900 frame is 5.8 MB; drop it now
+// Upload a decoded RGBA buffer and point the layer at it. Geometry is already
+// published when the lyc is issued (header peek) and a lyprop may have
+// re-cropped it since, so only the surface facts change here.
+bool Compositor::AttachDecoded(const std::string &id, const std::string &file, int w, int h,
+                               const uint8_t *pixels) {
+    uint32_t tex = CreateTexture(pixels, w, h);
     if (!tex) return false;
     for (auto &l : layers_) {
-        if (l.id != done.id) continue;
+        if (l.id != id) continue;
         if (l.texture) glDeleteTextures(1, &l.texture);
         l.texture = tex;
-        // Geometry was already published when the lyc was issued (header peek)
-        // and a lyprop that followed may have re-cropped it, so only the
-        // surface facts change here: rewriting w/h would undo that crop.
-        l.tex_w = done.w; l.tex_h = done.h;
-        l.source_file = done.file;
+        l.tex_w = w; l.tex_h = h;
+        l.source_file = file;
         return true;
     }
     // The layer is gone: a lyc followed by a lydel in the same frame tears the
@@ -1578,6 +1612,39 @@ bool Compositor::ApplyDecodedImage(DecodedImage &done) {
     // either. Re-creating it here would resurrect the previous scene's layers.
     glDeleteTextures(1, &tex);
     return false;
+}
+
+// Hand a finished decode to every other layer that asked for the same file
+// while it was decoding, then forget the in-flight entry for that file.
+void Compositor::ApplyWaitingLayers(const DecodedImage &done) {
+    std::vector<DecodeWait> waiters;
+    {
+        std::lock_guard<std::mutex> lock(decode_mutex_);
+        decode_inflight_.erase(done.key);
+        auto it = decode_waiters_.find(done.key);
+        if (it != decode_waiters_.end()) { waiters.swap(it->second); decode_waiters_.erase(it); }
+    }
+    for (const auto &w : waiters) {
+        if (w.id == done.id) continue;
+        const auto want = layer_decode_seq_.find(w.id);
+        if (want == layer_decode_seq_.end() || want->second == w.seq)
+            AttachDecoded(w.id, done.file, done.w, done.h, done.rgba.data());
+    }
+}
+
+bool Compositor::ApplyDecodedImage(DecodedImage &done) {
+    if (done.w <= 0 || done.h <= 0) return false;
+    const size_t rgba_bytes = (size_t)done.w * (size_t)done.h * 4u;
+    if (done.rgba.size() < rgba_bytes) return false;
+    // Riders take the pixels before they move into the cache below.
+    ApplyWaitingLayers(done);
+    const std::vector<uint8_t> *pixels = &done.rgba;
+    if (const CachedImage *slot = TakeDecodedImage(done.key, std::move(done.rgba), done.w, done.h))
+        pixels = &slot->rgba;
+    const bool attached = AttachDecoded(done.id, done.file, done.w, done.h, pixels->data());
+    done.rgba.clear();
+    done.rgba.shrink_to_fit();   // a 1600x900 frame is 5.8 MB; drop it now
+    return attached;
 }
 
 // Async mode only (ARTC_ASYNC_DECODE=1): take whatever the workers finished and
@@ -1592,7 +1659,10 @@ void Compositor::DrainDecodedImages() {
     }
     for (auto &done : finished) {
         const auto want = layer_decode_seq_.find(done.id);
-        if (want != layer_decode_seq_.end() && want->second != done.seq) continue;  // stale
+        if (want != layer_decode_seq_.end() && want->second != done.seq) {  // stale
+            TakeDecodedImage(done.key, std::move(done.rgba), done.w, done.h);
+            continue;
+        }
         pending_decodes_.erase(done.id);
         if (ApplyDecodedImage(done)) ++revision_;
     }
@@ -1620,7 +1690,14 @@ void Compositor::WaitForDecodeBatch() {
             Log(kLogInfo, "layer-trace: decode-done " + done.id + " " + std::to_string(done.w) +
                               "x" + std::to_string(done.h) + " seq=" + std::to_string(done.seq) + " " + done.file +
                               (superseded ? " (superseded)" : ""));
-        if (superseded) continue;
+        if (superseded) {
+            // Still worth caching: the next lyc for this file then resolves from
+            // the cache instead of paying for the decode again. Layers waiting
+            // on this file take the same pixels first.
+            ApplyWaitingLayers(done);
+            TakeDecodedImage(done.key, std::move(done.rgba), done.w, done.h);
+            continue;
+        }
         if (ApplyDecodedImage(done)) ++applied;
     }
     if (std::getenv("ARTC_FRAME_TRACE") && batch.size() > 1) {
@@ -1641,13 +1718,28 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
     static const char *kExtensions[] = {"", ".png", ".jpg", ".jpeg"};
     std::vector<uint8_t> bytes;
     std::string resolved;
+    // A layer that re-loads the same image (the E-mote character does this for
+    // every part on every expression change) used to copy the file out of the
+    // pack before looking in the decoded cache. Resolve the name against the
+    // cache first so a repeat costs a texture upload and nothing else.
+    bool from_cache = false;
     for (const char *ext : kExtensions) {
-        resolved = file + ext;
-        if (packs_->Read(resolved, bytes) || ReadSaveFile(SavePath(save_directory_,resolved),bytes)) break;
+        const std::string candidate = file + ext;
+        if (image_cache_.find(candidate) != image_cache_.end()) {
+            resolved = candidate;
+            from_cache = true;
+            break;
+        }
     }
-    if (bytes.empty()) {
-        Log(kLogWarn, "lyc: image not found: " + file);
-        return false;
+    if (!from_cache) {
+        for (const char *ext : kExtensions) {
+            resolved = file + ext;
+            if (packs_->Read(resolved, bytes) || ReadSaveFile(SavePath(save_directory_,resolved),bytes)) break;
+        }
+        if (bytes.empty()) {
+            Log(kLogWarn, "lyc: image not found: " + file);
+            return false;
+        }
     }
     int w, h, channels;
     const auto decode_start = std::chrono::steady_clock::now();
@@ -1766,19 +1858,29 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
         int peek_w = 0, peek_h = 0;
         const bool have_size = PeekImageSize(bytes, &peek_w, &peek_h);
         uint64_t seq_now = 0;
+        bool queued = false;
         {
             std::lock_guard<std::mutex> lock(decode_mutex_);
-            DecodeJob job;
-            job.id = id; job.key = cache_key; job.file = file;
-            job.seq = seq;
-            job.bytes = std::move(bytes);
-            seq_now = job.seq;
-            ++decode_outstanding_;
-            decode_jobs_.push_back(std::move(job));
+            if (decode_inflight_.count(cache_key)) {
+                // The identical bytes are already being decoded: ride on that
+                // result instead of paying for a second decode.
+                decode_waiters_[cache_key].push_back(DecodeWait{id, seq});
+            } else {
+                DecodeJob job;
+                job.id = id; job.key = cache_key; job.file = file;
+                job.seq = seq;
+                job.bytes = std::move(bytes);
+                seq_now = job.seq;
+                decode_inflight_[cache_key] = job.seq;
+                ++decode_outstanding_;
+                decode_jobs_.push_back(std::move(job));
+                queued = true;
+            }
         }
-        decode_cv_.notify_one();
+        if (queued) decode_cv_.notify_one();
         if (std::getenv("ARTC_LAYER_TRACE"))
-            Log(kLogInfo, "layer-trace: queued " + id + " seq=" + std::to_string(seq_now) +
+            Log(kLogInfo, std::string("layer-trace: ") + (queued ? "queued " : "join ") + id +
+                              " seq=" + std::to_string(seq) +
                               " peek=" + (have_size ? std::to_string(peek_w) + "x" + std::to_string(peek_h)
                                                    : std::string("FAIL")) + " " + file);
         // Keep the layer usable for the rest of the tick: the previous texture
@@ -2381,6 +2483,8 @@ void Compositor::DiscardPendingDecodes() {
         decode_outstanding_ -= (int)decode_jobs_.size();
         decode_jobs_.clear();
         decode_done_.clear();
+        decode_inflight_.clear();
+        decode_waiters_.clear();
     }
     decode_cv_.notify_all();   // wake workers so they see the empty queue
     std::unique_lock<std::mutex> lock(decode_mutex_);
@@ -2473,6 +2577,11 @@ void Compositor::DumpLayers(const char* reason) const {
                           " src=" + l.source_file + " content=" +
                           std::to_string(l.content_x) + "," + std::to_string(l.content_y));
     }
+}
+
+void Compositor::FlushPendingDecodes() {
+    if (!gl_ready_ || !parallel_decode_) return;
+    WaitForDecodeBatch();
 }
 
 void Compositor::Draw() {
@@ -3218,6 +3327,7 @@ bool Compositor::BeginTransition(double now_ms, int time_ms, const std::vector<u
     return true;
 }
 void Compositor::Draw() {}
+void Compositor::FlushPendingDecodes() {}
 void Compositor::DumpLayers(const char*) const {}
 void Compositor::SetVideoSource(const std::string&, const std::string&, bool) {}
 void Compositor::SetVideoCompanion(const std::string&) {}

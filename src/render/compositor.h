@@ -171,6 +171,17 @@ public:
     void WaitForDecodeBatch();
     void DiscardPendingDecodes();
     bool ApplyDecodedImage(DecodedImage &done);
+    CachedImage *TakeDecodedImage(const std::string &key, std::vector<uint8_t> &&rgba, int w, int h);
+    // Attach an already decoded RGBA buffer to a layer (texture upload only).
+    bool AttachDecoded(const std::string &id, const std::string &file, int w, int h,
+                       const uint8_t *pixels);
+    void ApplyWaitingLayers(const DecodedImage &done);
+    // A character being set up asks for the same sheet several times before any
+    // decode finishes; the second request rides on the first instead of queuing
+    // another 15-20 ms decode of the identical bytes.
+    struct DecodeWait { std::string id; uint64_t seq; };
+    std::unordered_map<std::string, std::vector<DecodeWait>> decode_waiters_;  // key -> layers
+    std::unordered_map<std::string, uint64_t> decode_inflight_;                // key -> seq
     void CacheDecodedImage(const std::string &key, const uint8_t *rgba, int w, int h,
                            size_t bytes);
 
@@ -275,6 +286,11 @@ public:
     // GL draw (called from the render loop on the engine thread). Draws all
     // visible layers, then invokes the present callback ([flip] semantics).
     void Draw();
+    // Drain this tick's finished decodes even when the frame is not redrawn.
+    // Draw() only runs on frames that pass the host's redraw gate; leaving the
+    // results queued until the next redraw let them pile up, kept the image
+    // cache cold and re-decoded the same sheet on every request.
+    void FlushPendingDecodes();
 
     // One-shot per-layer effective-rect tracing (id, x, y, w, h, z). Shared by
     // the Android draw path and the host `artc drive` frame loop so both can
