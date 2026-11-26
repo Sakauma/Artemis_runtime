@@ -2097,6 +2097,12 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         return pixels / static_cast<float>(font_height);
     };
     const float scale = height_scale(size);
+    if (std::getenv("ARTC_LAYER_TRACE"))
+        Log(kLogInfo, "text-metrics: size=" + std::to_string((int)size) +
+                          " font_height=" + std::to_string(font_height) +
+                          " scale_h=" + std::to_string(scale) +
+                          " scale_em=" + std::to_string(stbtt_ScaleForMappingEmToPixels(info, 1.0f)) +
+                          " em_px=" + std::to_string(1.0f / stbtt_ScaleForMappingEmToPixels(info, 1.0f) * scale));
     if (!std::isfinite(scale) || scale <= 0) return false;
     const int outline = std::clamp(static_cast<int>(number("outline", 0)), 0, 8);
     const float tracking = number("kerning", 0);
