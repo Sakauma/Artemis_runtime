@@ -147,14 +147,32 @@ public:
     std::unordered_map<std::string, uint64_t> layer_decode_seq_;
     uint64_t decode_seq_ = 0;
     bool async_decode_ = false;
-    std::thread decode_thread_;
     std::mutex decode_mutex_;
     std::condition_variable decode_cv_;
     std::deque<DecodeJob> decode_jobs_;
     std::vector<DecodedImage> decode_done_;
     bool decode_stop_ = false;
-    void EnsureDecodeWorker();
     void DrainDecodedImages();
+
+    // Parallel synchronous decode (the default). A scene change issues 2-3 lyc
+    // in one frame and each 1600x900 PNG costs 13-29 ms, so decoding them one
+    // after another stalled that frame for 60-90 ms. The jobs now run on a small
+    // pool while the rest of the tick continues and Draw() waits for the whole
+    // batch before it renders: the frame still shows exactly what the inline
+    // path showed (no placeholder frame, no stale image), only the wall time
+    // changes. ARTC_PARALLEL_DECODE=0 falls back to inline decode and
+    // ARTC_DECODE_THREADS=N sets the pool size (default 4).
+    std::vector<std::thread> decode_pool_;
+    std::condition_variable decode_barrier_cv_;
+    int decode_outstanding_ = 0;   // queued + running jobs (decode_mutex_)
+    bool parallel_decode_ = false;
+    void EnsureDecodePool();
+    void DecodeWorkerLoop();
+    void WaitForDecodeBatch();
+    void DiscardPendingDecodes();
+    bool ApplyDecodedImage(DecodedImage &done);
+    void CacheDecodedImage(const std::string &key, const uint8_t *rgba, int w, int h,
+                           size_t bytes);
 
     // Supersample the stage when the window has more physical pixels than the
     // authored stage (Retina): RenderScale() then exceeds 1 and both the scene
