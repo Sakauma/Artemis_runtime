@@ -1597,12 +1597,6 @@ Compositor::CachedImage *Compositor::TakeDecodedImage(const std::string &key,
 // re-cropped it since, so only the surface facts change here.
 bool Compositor::AttachDecoded(const std::string &id, const std::string &file, int w, int h,
                                const uint8_t *pixels) {
-    // Already showing this exact image: a re-upload would cost a full texture
-    // pass (up to 10 MB for a body sheet) and change nothing on screen. The
-    // E-mote character re-applies the same part several times while it settles.
-    for (const auto &l : layers_)
-        if (l.id == id && l.texture && l.tex_w == w && l.tex_h == h && l.source_file == file)
-            return true;
     uint32_t tex = CreateTexture(pixels, w, h);
     if (!tex) return false;
     for (auto &l : layers_) {
@@ -1766,10 +1760,6 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
     const auto cached = image_cache_.find(cache_key);
     if (cached != image_cache_.end()) {
         cached->second.stamp = ++image_cache_tick_;
-        for (const auto &l : layers_)
-            if (l.id == id && l.texture && l.tex_w == cached->second.w &&
-                l.tex_h == cached->second.h && l.source_file == file)
-                return true;   // the layer already shows this image
         uint32_t tex = CreateTexture(cached->second.rgba.data(), cached->second.w, cached->second.h);
         if (tex) {
             for (auto &l : layers_) {
