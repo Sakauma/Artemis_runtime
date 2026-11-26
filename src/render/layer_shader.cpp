@@ -306,6 +306,6 @@ bool LayerShaders::Load(const std::string& id,const std::string& source) {
 }
 void LayerShaders::ReleaseGl() {}
 uint32_t LayerShaders::Begin(size_t,int,int,uint32_t,bool){return 0;}
-bool LayerShaders::End(size_t,const LayerEffect&,uint32_t,bool,float,const std::vector<std::pair<std::string,uint32_t>>&,const LayerCoverage&){return false;}
+bool LayerShaders::End(size_t,const LayerEffect&,uint32_t,bool,float,const std::vector<std::pair<std::string,uint32_t>>&,const LayerCoverage&,int,int,int,int){return false;}
 #endif
 }
