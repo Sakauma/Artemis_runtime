@@ -1615,7 +1615,12 @@ void Compositor::WaitForDecodeBatch() {
     int applied = 0;
     for (auto &done : batch) {
         const auto want = layer_decode_seq_.find(done.id);
-        if (want != layer_decode_seq_.end() && want->second != done.seq) continue;  // superseded
+        const bool superseded = want != layer_decode_seq_.end() && want->second != done.seq;
+        if (std::getenv("ARTC_LAYER_TRACE"))
+            Log(kLogInfo, "layer-trace: decode-done " + done.id + " " + std::to_string(done.w) +
+                              "x" + std::to_string(done.h) + " seq=" + std::to_string(done.seq) + " " + done.file +
+                              (superseded ? " (superseded)" : ""));
+        if (superseded) continue;
         if (ApplyDecodedImage(done)) ++applied;
     }
     if (std::getenv("ARTC_FRAME_TRACE") && batch.size() > 1) {
@@ -1647,6 +1652,19 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
     int w, h, channels;
     const auto decode_start = std::chrono::steady_clock::now();
     const std::string cache_key = resolved.empty() ? file : resolved;
+    // Every lyc takes a fresh sequence number, not just the ones that go to the
+    // decode pool. A synchronous resolution (cache hit, inline decode) must make
+    // an older in-flight request for the same layer stale — otherwise its
+    // completion lands at Draw() and overwrites the newer texture, which leaves
+    // the layer with the new image's geometry but the previous image's pixels
+    // (the emote character re-loads its parts every frame, so this showed up as
+    // a permanently misaligned face).
+    uint64_t seq = 0;
+    {
+        std::lock_guard<std::mutex> lock(decode_mutex_);
+        seq = ++decode_seq_;
+        layer_decode_seq_[id] = seq;
+    }
     const auto cached = image_cache_.find(cache_key);
     if (cached != image_cache_.end()) {
         cached->second.stamp = ++image_cache_tick_;
@@ -1660,6 +1678,9 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
                 l.source_file = file;
                 l.w = (float)cached->second.w; l.h = (float)cached->second.h;
                 l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
+                if (std::getenv("ARTC_LAYER_TRACE"))
+                    Log(kLogInfo, "layer-trace: cache-hit " + id + " " + std::to_string(cached->second.w) +
+                                      "x" + std::to_string(cached->second.h) + " " + cache_key);
                 Log(kLogDebug, "lyc: cached " + cache_key);
                 return true;
             }
@@ -1668,6 +1689,9 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
             nc.w = (float)cached->second.w; nc.h = (float)cached->second.h;
             InvalidateLayerIndex();
             layers_.push_back(std::move(nc));
+            if (std::getenv("ARTC_LAYER_TRACE"))
+                Log(kLogInfo, "layer-trace: cache-hit-new " + id + " " + std::to_string(cached->second.w) +
+                                  "x" + std::to_string(cached->second.h) + " " + cache_key);
             Log(kLogDebug, "lyc: cached new " + cache_key);
             return true;
         }
@@ -1741,17 +1765,22 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
         EnsureDecodePool();
         int peek_w = 0, peek_h = 0;
         const bool have_size = PeekImageSize(bytes, &peek_w, &peek_h);
+        uint64_t seq_now = 0;
         {
             std::lock_guard<std::mutex> lock(decode_mutex_);
             DecodeJob job;
             job.id = id; job.key = cache_key; job.file = file;
-            job.seq = ++decode_seq_;
+            job.seq = seq;
             job.bytes = std::move(bytes);
-            layer_decode_seq_[id] = job.seq;
+            seq_now = job.seq;
             ++decode_outstanding_;
             decode_jobs_.push_back(std::move(job));
         }
         decode_cv_.notify_one();
+        if (std::getenv("ARTC_LAYER_TRACE"))
+            Log(kLogInfo, "layer-trace: queued " + id + " seq=" + std::to_string(seq_now) +
+                              " peek=" + (have_size ? std::to_string(peek_w) + "x" + std::to_string(peek_h)
+                                                   : std::string("FAIL")) + " " + file);
         // Keep the layer usable for the rest of the tick: the previous texture
         // (if any) stays bound and is replaced by WaitForDecodeBatch() at Draw.
         // Everything the inline path did to the layer right after decoding is
@@ -1796,6 +1825,9 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
         return false;
     }
     uint32_t tex = CreateTexture(pixels, w, h);
+    if (std::getenv("ARTC_LAYER_TRACE"))
+        Log(kLogInfo, "layer-trace: applied " + id + " " + std::to_string(w) + "x" +
+                          std::to_string(h) + " " + file);
     CacheDecodedImage(cache_key, pixels, w, h, (size_t)w * (size_t)h * 4u);
     stbi_image_free(pixels);
 
@@ -1888,6 +1920,12 @@ bool Compositor::LoadFont(const std::string &file) {
 
 bool Compositor::SetPixels(const std::string& id, const uint8_t* rgba, int width, int height) {
     if(!rgba || width<=0 || height<=0 || width>8192 || height>8192) return false;
+    // Video frames and emote composites write pixels directly: they are newer
+    // than any lyc already in flight, which must not land on top of them.
+    {
+        std::lock_guard<std::mutex> lock(decode_mutex_);
+        layer_decode_seq_[id] = ++decode_seq_;
+    }
     SetProps(id,{});
     for(auto& l:layers_) if(l.id==id) {
         if(!l.texture || l.w==l.tex_w) l.w=width;
@@ -2266,7 +2304,7 @@ void Compositor::SetProps(const std::string &id,
         for (const auto &kv : attrs) {
             if (kv.first == "x" || kv.first == "left") { l.x = ToF(kv.second); l.own_pos = true; }
             else if (kv.first == "y" || kv.first == "top") { l.y = ToF(kv.second); l.own_pos = true; }
-            else if (kv.first == "w") l.w = ToF(kv.second);
+            else if (kv.first == "w") { l.w = ToF(kv.second); }
             else if (kv.first == "h") l.h = ToF(kv.second);
             else if (kv.first == "alpha") {
                 const float a = ToF(kv.second, 255);
@@ -3026,7 +3064,7 @@ void Compositor::SetProps(const std::string &id,
         for (const auto &kv : attrs) {
             if (kv.first == "x" || kv.first == "left") { l.x = ToF(kv.second); l.own_pos = true; }
             else if (kv.first == "y" || kv.first == "top") { l.y = ToF(kv.second); l.own_pos = true; }
-            else if (kv.first == "w") l.w = ToF(kv.second);
+            else if (kv.first == "w") { l.w = ToF(kv.second); }
             else if (kv.first == "h") l.h = ToF(kv.second);
             else if (kv.first == "alpha") {
                 const float a = ToF(kv.second, 255);
