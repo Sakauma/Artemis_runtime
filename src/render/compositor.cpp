@@ -1594,7 +1594,7 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
     // so a layer can neither keep the previous image nor stay empty.
     async_decode_ = [] {
         const char *v = std::getenv("ARTC_ASYNC_DECODE");
-        return !(v && *v == '0');
+        return v && *v == '1';   // correctness first; opt in for A/B tests
     }();
     if (async_decode_ && bytes.size() > 120000) {
         EnsureDecodeWorker();
