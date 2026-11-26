@@ -55,6 +55,12 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr int kKeyTap = 1;
+// Mouse wheel / trackpad scroll was not delivered at all before, so the wheel
+// did nothing. The framework's own wheel id (the game filters key 137 out of
+// "advance the text") is not bound to an action by this title's script, but
+// PgUp/PgDn are — the backlog opens on PgUp — so the wheel drives those.
+constexpr int kKeyWheelUp = 33;    // PageUp   → backlog / scroll up
+constexpr int kKeyWheelDown = 34;  // PageDown → scroll down
 
 // Dev-only scripted taps: `artemis-mac <game> --tap x,y@frame ...` injects a
 // stage-space click at the given 60 fps frame, mirroring `artc drive --tap`
@@ -735,7 +741,10 @@ NSSize FitStageToScreen(int stage_w, int stage_h) {
 
 // ---------------------------------------------------------------------------
 
-@interface ArctView : NSOpenGLView
+@interface ArctView : NSOpenGLView {
+    CGFloat wheel_accum_;
+    int wheel_dir_;
+}
 @end
 
 @implementation ArctView
@@ -801,6 +810,26 @@ NSSize FitStageToScreen(int stage_w, int stage_h) {
 // Middle button = key 4.
 - (void)otherMouseDown:(NSEvent *)event { if (g_engine) g_engine->Key(4, true); }
 - (void)otherMouseUp:(NSEvent *)event { if (g_engine) g_engine->Key(4, false); }
+
+// Mouse wheel / trackpad scroll. A wheel notch is one key press; a trackpad
+// sends many small deltas, so accumulate until a full notch (one line) is
+// reached. Momentum phases are ignored: the backlog would fly by.
+- (void)scrollWheel:(NSEvent *)event {
+    if (!g_engine) return;
+    if (event.momentumPhase != NSEventPhaseNone) return;
+    const bool precise = event.hasPreciseScrollingDeltas;
+    const CGFloat dy = precise ? event.scrollingDeltaY / 10.0 : event.scrollingDeltaY;
+    if (dy == 0) return;
+    wheel_accum_ += dy;
+    const int dir = wheel_accum_ > 0 ? 1 : -1;
+    if (dir != wheel_dir_) { wheel_accum_ = dy; wheel_dir_ = dir; }
+    while (std::abs(wheel_accum_) >= 1.0) {
+        const int key = wheel_dir_ > 0 ? kKeyWheelUp : kKeyWheelDown;
+        g_engine->Key(key, true);
+        g_engine->Key(key, false);
+        wheel_accum_ -= wheel_dir_;
+    }
+}
 
 // Save the current frame plus the layer table (menu Cmd+Shift+S and the F12
 // key both call this; F12 is often a media key on Mac laptops, so the menu
