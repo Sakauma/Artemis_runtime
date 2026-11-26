@@ -94,6 +94,15 @@ std::vector<ScriptedMovie> g_scripted_movies;
 std::vector<std::pair<long long, std::string>> g_layer_dumps;
 std::pair<int, int> g_window_size{0, 0};  // --window WxH
 long long g_frame_index = 0;
+// Dev-only deterministic clock (ARTC_FIXED_CLOCK=1): game time follows the tick
+// counter instead of the wall clock, so two runs of the same scripted session
+// land on the same visual state at the same frame. Without it a headless A/B
+// comparison is dominated by wall-clock noise (two runs of the *same* binary
+// already differ by millions of pixels at a given frame).
+bool g_fixed_clock = [] {
+    const char *v = std::getenv("ARTC_FIXED_CLOCK");
+    return v && *v == '1';
+}();
 // Dev-only frame snapshot: --snapshot <out.png>@<frame> writes the composited
 // stage at that frame (full resolution ground truth for local repro).
 struct ScriptedSnapshot {
@@ -441,6 +450,10 @@ struct Engine {
         DrainInput();
         if (ctx && ctx->Started()) {
             ++g_frame_index;
+            if (g_fixed_clock) {
+                ctx->lua().SetFixedClock(true);
+                ctx->lua().SetFixedTime((double)(g_frame_index - 1) * (1000.0 / 60.0));
+            }
             // Dev-only scripted taps (--tap x,y@frame): stage pixels, one-shot.
             for (auto it = g_scripted_taps.begin(); it != g_scripted_taps.end();) {
                 if (it->frame == g_frame_index) {

@@ -705,17 +705,21 @@ LuaEngine::~LuaEngine() {
 void LuaEngine::PauseAudio() { if (audio_) audio_->PauseAll(); }
 
 std::chrono::steady_clock::time_point LuaEngine::ClockNow() const {
+    // Deterministic clock: every deadline below is derived from ClockNow(), so
+    // one override keeps waits, timers and tweens consistent with each other.
+    if (fixed_clock_)
+        return init_time_ + std::chrono::milliseconds((long long)std::llround(fixed_ms_));
     return clock_paused_ ? clock_pause_at_ : std::chrono::steady_clock::now();
 }
 
 void LuaEngine::PauseClock() {
-    if (clock_paused_) return;
+    if (fixed_clock_ || clock_paused_) return;
     clock_paused_ = true;
     clock_pause_at_ = std::chrono::steady_clock::now();
 }
 
 void LuaEngine::ResumeClock() {
-    if (!clock_paused_) return;
+    if (fixed_clock_ || !clock_paused_) return;
     const auto dt = std::chrono::steady_clock::now() - clock_pause_at_;
     init_time_ += dt;
     wait_until_ += dt;

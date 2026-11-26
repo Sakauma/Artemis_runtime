@@ -568,6 +568,12 @@ private:
     std::chrono::steady_clock::time_point clock_pause_at_{};
     bool clock_paused_ = false;
     std::chrono::steady_clock::time_point ClockNow() const;
+    // Deterministic clock for headless A/B verification (ARTC_FIXED_CLOCK=1):
+    // game time follows the tick counter instead of the wall clock, so two runs
+    // of the same scripted session reach the same visual state at the same
+    // frame. Debug only — a normal session never turns it on.
+    bool fixed_clock_ = false;
+    double fixed_ms_ = 0;
 
 public:
     // Out-of-line so the unique_ptr<VideoPlayer/EmotePlayer> members keep
@@ -575,6 +581,8 @@ public:
     // default-ctor instantiates ~__tree, which needs complete types).
     LuaEngine();
     ~LuaEngine(); // closes the lua_State
+    void SetFixedClock(bool on) { fixed_clock_ = on; }
+    void SetFixedTime(double ms) { fixed_ms_ = ms; }
 };
 
 } // namespace artc
