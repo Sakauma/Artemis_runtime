@@ -77,8 +77,16 @@ bool LuaEngine::TagFont(const std::string &tag, TagAttrs &m) {
                 font_loaded_ = true;
         }
     }
-    if (!msg_layer_.empty())
+    if (!msg_layer_.empty()) {
+        const bool full_face = m.count("face") || m.count("width") || m.count("top");
         for (const auto& kv : merged) font_of_[msg_layer_][kv.first] = kv.second;
+        if (full_face) {
+            if (merged.count("size")) font_base_size_[msg_layer_] = merged["size"];
+            font_size_transient_.erase(msg_layer_);
+        } else if (m.count("size")) {
+            font_size_transient_[msg_layer_] = true;
+        }
+    }
     auto hidden = merged.find("show");
     if (hidden != merged.end() && hidden->second == "none") return true;
     auto &slot = [&]() -> std::map<std::string, std::string> & {
@@ -99,6 +107,12 @@ bool LuaEngine::TagFontDefault(const std::string &tag, TagAttrs &m) {
 
 bool LuaEngine::TagFontInit(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
+    if (std::getenv("ARTC_LAYER_TRACE"))
+        Log(kLogInfo, "fontinit: layer=" + msg_layer_ + " had=" +
+                          std::to_string(font_of_.count(msg_layer_) ? font_of_[msg_layer_].size() : 0) +
+                          " size=" +
+                          (font_of_.count(msg_layer_) && font_of_[msg_layer_].count("size")
+                               ? font_of_[msg_layer_]["size"] : std::string("-")));
     // Reset the current font state only. Per-layer rects registered by
     // earlier chgmsg+font pairs must survive, or every set_textfont
     // call would wipe the geometry of the layers before it. Declared
@@ -143,6 +157,17 @@ bool LuaEngine::TagChgMsg(const std::string &tag, TagAttrs &m) {
     // scenario message. /chgmsg must return to that caller's layer.
     msg_layer_stack_.push_back(msg_layer_);
     msg_layer_ = it == m.end() ? std::string() : it->second;
+    // Selecting the slot again starts a new message: drop the previous line's
+    // "size" override so a shouted line does not resize the rest of the scene.
+    if (!msg_layer_.empty() && font_size_transient_.count(msg_layer_)) {
+        font_size_transient_.erase(msg_layer_);
+        const auto base = font_base_size_.find(msg_layer_);
+        if (base != font_base_size_.end()) {
+            font_of_[msg_layer_]["size"] = base->second;
+        } else {
+            font_of_[msg_layer_].erase("size");
+        }
+    }
     sysvals_["current_message_layer"] = msg_layer_;
     if (const auto layered = m.find("layered"); layered != m.end())
         compositor_->SetMessageLayered(msg_layer_, layered->second != "0");

@@ -529,6 +529,13 @@ private:
     // LAST chgmsg (font_of_), so each message slot keeps its own rect.
     bool font_loaded_ = false;
     std::map<std::string, std::map<std::string, std::string>> font_of_;
+    // [font size=66] style overrides are for the line being printed: the
+    // framework re-selects the slot with chgmsg for every message, so the
+    // override is dropped (back to the size the full font tag declared) when
+    // that slot is selected again. Without this a shouted line left the text
+    // doubled in size for the rest of the scene.
+    std::map<std::string, std::string> font_base_size_;   // slot -> declared size
+    std::map<std::string, bool> font_size_transient_;      // slot -> override active
     std::map<std::string, std::string> font_main_;   // widest visible area
     std::map<std::string, std::string> font_name_;   // small visible area
     std::map<std::string, std::string> font_defaults_; // [fontdefault]
