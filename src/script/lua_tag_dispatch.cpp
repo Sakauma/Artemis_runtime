@@ -154,6 +154,8 @@ LuaEngine::TagTable() {
         {"macroadd", &LuaEngine::TagNoOp},        {"macrodel", &LuaEngine::TagNoOp},
         {"loading", &LuaEngine::TagNoOp},         {"saving", &LuaEngine::TagNoOp},
         // message-layer text pipeline
+        {"caption", &LuaEngine::TagCaption},
+        {"mouse", &LuaEngine::TagMouse},
         {"fontdefault", &LuaEngine::TagFontDefault},
         {"fontinit", &LuaEngine::TagFontInit},
         {"font_close", &LuaEngine::TagFontClose},

@@ -59,6 +59,10 @@ constexpr int kKeyTap = 1;
 // did nothing. The framework's own wheel id (the game filters key 137 out of
 // "advance the text") is not bound to an action by this title's script, but
 // PgUp/PgDn are — the backlog opens on PgUp — so the wheel drives those.
+// Set by the [caption] tag; the original titles the window with the game name
+// and version.
+NSWindow *g_main_window = nil;
+bool g_cursor_hidden = false;
 constexpr int kKeyWheelUp = 33;    // PageUp   → backlog / scroll up
 constexpr int kKeyWheelDown = 34;  // PageDown → scroll down
 
@@ -224,6 +228,21 @@ struct Engine {
 
         // Native [dialog] host box: message-only alert, yes/no confirm, or
         // text input depending on the tag attributes set by the framework.
+        ctx->lua().SetCaptionHandler([](const std::string &text) {
+            artc::Log(artc::kLogInfo, std::string("mac host: caption -> ") + text +
+                                          (g_main_window ? " (window ok)" : " (no window!)"));
+            @autoreleasepool {
+                if (!g_main_window) return;
+                NSString *title = [NSString stringWithUTF8String:text.c_str()];
+                [g_main_window setTitle:title ?: @"HENPRI"];
+            }
+        });
+        ctx->lua().SetCursorHandler([](bool hidden) {
+            if (hidden == g_cursor_hidden) return;
+            g_cursor_hidden = hidden;
+            if (hidden) [NSCursor hide];
+            else [NSCursor unhide];
+        });
         ctx->lua().SetDialogHandler([](artc::DialogRequest &req) -> bool {
             g_dialog_open = YES;
             bool accepted = false;
@@ -1151,6 +1170,7 @@ int main(int argc, char **argv) {
                         backing:NSBackingStoreBuffered
                           defer:NO];
         [window setTitle:@"HENPRI"];
+        g_main_window = window;
         [window setDelegate:delegate];
         // Keep the content at the stage aspect so the SIDECUT viewport never
         // shows black bars on a normal resize (full screen still letterboxes a

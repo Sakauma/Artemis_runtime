@@ -172,6 +172,12 @@ public:
     // "return") is passed so the host can distinguish the real engine's
     // "stop → 停机等待 eqtag 排水" (pause, don't pop while a wait is queued)
     // from a [return] (always pops the frame).
+    void SetCaptionHandler(std::function<void(const std::string &)> cb) {
+        caption_handler_ = std::move(cb);
+    }
+    void SetCursorHandler(std::function<void(bool hidden)> cb) {
+        cursor_handler_ = std::move(cb);
+    }
     void SetStopHandler(std::function<void(const std::string &tag)> cb) {
         stop_handler_ = std::move(cb);
     }
@@ -306,6 +312,11 @@ private:
     bool TagExecAutoMode(const std::string &tag, TagAttrs &m);
     bool TagAutoModeEvent(const std::string &tag, TagAttrs &m);
     bool TagKeyConfig(const std::string &tag, TagAttrs &m);
+    // [caption data=..] sets the window title; [mouse left/top/hide] moves or
+    // hides the pointer. Both are engine tags of the original (see
+    // ENGINE-REVERSE.md) and the story script uses them.
+    bool TagCaption(const std::string &tag, TagAttrs &m);
+    bool TagMouse(const std::string &tag, TagAttrs &m);
     bool TagClickWait(const std::string &tag, TagAttrs &m);
     bool TagCallLua(const std::string &tag, TagAttrs &m);
     bool TagSetOnPush(const std::string &tag, TagAttrs &m);
@@ -547,6 +558,8 @@ private:
     std::chrono::steady_clock::time_point wait_until_;
     std::set<std::string> seen_tags_;                   // first-occurrence tag trace
     int msg_layer_height_ = 50;                     // font tag height → get_message_layer_height
+    std::function<void(const std::string &)> caption_handler_;
+    std::function<void(bool)> cursor_handler_;
     std::function<void(const std::string &, const std::string &)> jump_handler_;
     std::function<void(const std::string &, const std::string &)> call_handler_;
     std::function<void(const std::string &)> stop_handler_;

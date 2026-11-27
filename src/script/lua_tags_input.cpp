@@ -44,6 +44,28 @@ bool LuaEngine::TagAutoModeEvent(const std::string &tag, TagAttrs &m) {
     return true;
 }
 
+bool LuaEngine::TagCaption(const std::string &tag, TagAttrs &m) {
+    // [caption data=..] — the original sets the window caption from it; the
+    // title screen shows "HENPRI: HENTAI PRISON - Ver1.0.2" this way.
+    const auto it = m.find("data");
+    if (it == m.end() || !caption_handler_) return false;
+    caption_handler_(it->second);
+    return true;
+}
+
+bool LuaEngine::TagMouse(const std::string &tag, TagAttrs &m) {
+    // [mouse left=.. top=.. hide=.. autohide=..] — the framework warps the
+    // pointer onto a button and hides it over the stage.
+    const auto hide = m.find("hide");
+    if (hide != m.end() && cursor_handler_) cursor_handler_(hide->second != "0");
+    const auto left = m.find("left");
+    const auto top = m.find("top");
+    if (left != m.end() && top != m.end())
+        SetMousePoint(static_cast<float>(std::atof(left->second.c_str())),
+                      static_cast<float>(std::atof(top->second.c_str())));
+    return true;
+}
+
 bool LuaEngine::TagKeyConfig(const std::string &tag, TagAttrs &m) {
     auto& keys=key_roles_[std::atoi(m["role"].c_str())];
     keys.clear();
