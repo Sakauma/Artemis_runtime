@@ -869,7 +869,7 @@ static bool SaveFrameSnapshot() {
         !image.EncodePng(image.width, image.height, png))
         return false;
     const std::string path =
-        "/tmp/henpri-snap-" + std::to_string((long long)time(nullptr)) + ".png";
+        "/tmp/artemis-snap-" + std::to_string((long long)time(nullptr)) + ".png";
     FILE *f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
     std::fwrite(png.data(), 1, png.size(), f);
@@ -896,7 +896,7 @@ static bool SaveFrameSnapshot() {
             std::vector<uint8_t> png2;
             if (win.EncodePng(ww, wh, png2)) {
                 const std::string wpath =
-                    "/tmp/henpri-window-" + std::to_string((long long)time(nullptr)) + ".png";
+                    "/tmp/artemis-window-" + std::to_string((long long)time(nullptr)) + ".png";
                 if (FILE *f2 = std::fopen(wpath.c_str(), "wb")) {
                     std::fwrite(png2.data(), 1, png2.size(), f2);
                     std::fclose(f2);

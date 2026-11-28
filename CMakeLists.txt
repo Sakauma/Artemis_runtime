@@ -195,8 +195,8 @@ if(_artc_standalone)
     set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
     set(CPACK_GENERATOR "TGZ")
     set(CPACK_SOURCE_GENERATOR "TGZ")
-    # The in-game screenshots document a rendering fix but belong to the game's
-    # rights holders (see screenshots/NOTICE.md), so they never ship.
+    # The repository carries no game assets; keep the ignore list as a guard for
+    # developer checkouts that still keep captures around locally.
     set(CPACK_IGNORE_FILES "/build[^/]*/;/screenshots/;\\.git/;\\.DS_Store")
     set(CPACK_SOURCE_IGNORE_FILES
         "/build[^/]*/;/\\.git/;/screenshots/;/\\.DS_Store;\\.github/")
