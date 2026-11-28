@@ -167,6 +167,15 @@ Otherwise Android uses system EGL/GLES, and other GLES builds find
 on a native host pkg-config can discover it. Without FFmpeg, movie decoding is
 unavailable. Enabling the option alone does not prove a decoder was linked.
 
+## Verification status
+
+The Android column of the platform matrix means *builds and exports the twelve
+JNI entry points* - `libartemis.so` links and the symbol set is checked. It does
+not mean the host contract was accepted on a device: neither the official shell
+nor Tyranor-Next has been run against this build in the current line, and no
+same-frame comparison against the original kernel exists. Treat Android support
+as "builds, unverified at runtime" until that is recorded here.
+
 ## Session ownership
 
 1. Call `EngineContext::Open(pack_or_directory, os_id, key[, save_dir])` before

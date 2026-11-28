@@ -48,8 +48,16 @@
 | 平台 | 引擎核心（库） | 宿主 | 说明 |
 |---|---|---|---|
 | macOS (arm64) | ✓ | ✓ `artemis-mac` | Cocoa + legacy GL 宿主，实测可玩 |
-| Android | ✓ `libartemis.so` | ✓ JNI / NativeActivity | OpenSL ES 音频 |
+| Android | ✓ 构建通过、导出符号检查通过 | ✓ JNI / NativeActivity | OpenSL ES 音频；**未做真机/等价验收**（宿主合同与逐像素对照仍缺，见「已知缺口」） |
 | Linux | ✓ `HEADLESS/NULL` 构建，回归 35/35 | 不自带宿主 | 音频后端为 NULL；宿主可用 `EngineContext::SetAudioFactory` 注入自己的实现 |
+
+**验证状态（别把它当成"都验证过了"）**
+
+| 平台 | 验证到什么程度 |
+|---|---|
+| macOS | 真机实测可玩（标题/剧情/存档/CG/音频），有确定性 A/B 与逐像素对照 |
+| Android | **只有构建与导出检查**：`libartemis.so` 能编出、JNI 符号齐全；未在真机跑过宿主合同验收，也没有和官方内核的同帧对照。README 下面「实测记录」里的真机结论来自**另一部作品**（闪亮女友），用于验证引擎在真机可玩，不等于本作等价 |
+| Linux | CI 里跑完整回归（35/35 + sanitizer）；**没有自带宿主**，没有游戏运行验证 |
 
 **刻意不做的目标**
 
@@ -178,7 +186,10 @@ artc drive   <pack> --frames N --tap x,y@f   # host 帧循环驱动器（注入�
 |---|---|
 | 闪亮女友 `root.pfs`（安卓） | 真机**可玩闭环**：标题→故事→台词（坐标/折行）→点击推进→CG 切换→BGM/语音/SE 出声 |
 | RealHentaiSituationDT `reaanidt.pfs`（PC，1047 文件） | 自动派生 ✓；ini 全平台节干净；148 个 .ast 多语言行格式完整解码 |
-| カラーマリス `main.16.*.obb`（Android OBB，829 文件） | 自动派生 ✓；TTF/JPG 魔数全对 | 
+| カラーマリス `main.16.*.obb`（Android OBB，829 文件） | 自动派生 ✓；TTF/JPG 魔数全对 |
+
+> 这三行是**包解析与真机可玩性**的记录，涉及的是另外几部作品；本作（HENPRI）的验证状态见
+> 上面「平台支持 → 验证状态」，Android 侧目前**只有构建与导出检查**。
 
 ## 接入官方模板壳
 
