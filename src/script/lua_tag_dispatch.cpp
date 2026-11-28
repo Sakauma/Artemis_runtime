@@ -117,8 +117,13 @@ LuaEngine::TagTable() {
         {"takess", &LuaEngine::TagTakeSs},
         {"savess", &LuaEngine::TagSaveSs},
         {"wt", &LuaEngine::TagWt},
-        // audio: one handler computes the shared channel/time/gain params
-        {"splay", &LuaEngine::TagAudio},        {"sxfade", &LuaEngine::TagAudio},
+        // audio: one handler computes the shared channel/time/gain params.
+        // sfadein/sfadeout/sefadein/sefadeout are the same handler functions
+        // in the original registry (ENGINE-REVERSE.md §1.5), so they fold into
+        // splay/sstop/seplay/sestop inside TagAudio.
+        {"splay", &LuaEngine::TagAudio},        {"sfadein", &LuaEngine::TagAudio},
+        {"sfadeout", &LuaEngine::TagAudio},     {"sefadein", &LuaEngine::TagAudio},
+        {"sefadeout", &LuaEngine::TagAudio},    {"sxfade", &LuaEngine::TagAudio},
         {"sstop", &LuaEngine::TagAudio},         {"sfade", &LuaEngine::TagAudio},
         {"span", &LuaEngine::TagAudio},          {"seplay", &LuaEngine::TagAudio},
         {"voplay", &LuaEngine::TagAudio},        {"vbplay", &LuaEngine::TagAudio},
@@ -135,6 +140,8 @@ LuaEngine::TagTable() {
         {"lytween", &LuaEngine::TagLyTween},
         {"lytweendel", &LuaEngine::TagLyTweenDel},
         {"lydel", &LuaEngine::TagLyDel},
+        // animedel is registered to lydel's handler in the original table.
+        {"animedel", &LuaEngine::TagLyDel},
         {"flip", &LuaEngine::TagFlip},
         {"trans", &LuaEngine::TagTrans},
         {"lyedit", &LuaEngine::TagLyEdit},
@@ -180,6 +187,8 @@ LuaEngine::TagTable() {
         {"/link", &LuaEngine::TagLinkEnd},
         {"linkdisable", &LuaEngine::TagLinkDisable},
         {"linkenable", &LuaEngine::TagLinkEnable},
+        // linkreset shares linkenable's handler in the original table.
+        {"linkreset", &LuaEngine::TagLinkEnable},
         {"dialog", &LuaEngine::TagDialog},
         // Note: "font" is here too — the raw stage only records the height
         // and falls through, the common path then runs the full handler.

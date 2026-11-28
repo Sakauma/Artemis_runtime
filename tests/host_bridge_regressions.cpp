@@ -12,6 +12,8 @@
 //   * tag dispatches the tag described by its data string.
 // Fixtures are synthetic: a generated pf8 pack with a system.ini only.
 
+#include "audio/audio.h"
+#include "audio/audio_channels.h"
 #include "config/ini.h"
 #include "log/logger.h"
 #include "pack/pack_manager.h"
@@ -23,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -90,6 +93,25 @@ std::vector<uint8_t> BuildPack(const std::vector<FileSpec> &files) {
     return out;
 }
 
+// Minimal Audio backend: enough for AudioChannels to track what is playing.
+class SilentAudio : public artc::Audio {
+public:
+    bool Play(const std::string &key, const std::string &, bool, int) override {
+        playing_[key] = true;
+        return true;
+    }
+    void Stop(const std::string &key) override { playing_.erase(key); }
+    bool IsPlaying(const std::string &key) const override {
+        const auto it = playing_.find(key);
+        return it != playing_.end() && it->second;
+    }
+    void SetVolume(const std::string &, int) override {}
+    void SetPan(const std::string &, int) override {}
+
+private:
+    std::map<std::string, bool> playing_;
+};
+
 } // namespace
 
 int main() {
@@ -116,6 +138,7 @@ int main() {
     if (packs.Read("system.ini", ini_bytes))
         ini.Parse(std::string(ini_bytes.begin(), ini_bytes.end()));
 
+    SilentAudio audio_out;
     artc::LuaEngine lua;
     Check(lua.Init(&packs, ini, "windows", 1280, 720), "lua init");
 
@@ -166,18 +189,50 @@ int main() {
               "openbrowser without a host hook dispatches");
     }
 
-    // ---- autosave: allow flag only, no snapshot file ----------------------
+    // ---- autosave: three-valued allow (binary evidence), no snapshot file --
+    // HENPRI.exe 0x1400ca2d0 compares allow's single byte against '0'/'1'/'2'
+    // and stores 0/1/2 in the engine context; anything else leaves it alone.
     {
-        Check(!lua.autosave_allowed(), "autosave starts disabled");
+        Check(lua.autosave_state() == 0, "autosave starts at mode 0");
         Check(lua.DispatchTag("autosave", {{"allow", "1"}}, false),
               "autosave allow=1 dispatches");
-        Check(lua.autosave_allowed(), "autosave allow=1 enables the flag");
+        Check(lua.autosave_state() == 1, "autosave allow=1 selects mode 1");
+        Check(lua.DispatchTag("autosave", {{"allow", "2"}}, false),
+              "autosave allow=2 dispatches");
+        Check(lua.autosave_state() == 2, "autosave allow=2 selects mode 2");
         Check(lua.DispatchTag("autosave", {{"allow", "0"}}, false),
               "autosave allow=0 dispatches");
-        Check(!lua.autosave_allowed(), "autosave allow=0 disables the flag");
-        // init.lua calls it with only allow; a missing attribute changes nothing.
+        Check(lua.autosave_state() == 0, "autosave allow=0 returns to mode 0");
+        Check(lua.DispatchTag("autosave", {{"allow", "7"}}, false),
+              "autosave with an unknown allow dispatches");
+        Check(lua.autosave_state() == 0, "autosave ignores an unknown allow");
         Check(lua.DispatchTag("autosave", {}, false), "autosave without allow");
-        Check(!lua.autosave_allowed(), "autosave without allow keeps the state");
+        Check(lua.autosave_state() == 0, "autosave without allow keeps the state");
+    }
+
+    // ---- audio fade aliases (same handlers in the original registry) ------
+    // HENPRI.exe registers sfadein/sfadeout/sefadein/sefadeout to the very
+    // same functions as splay/sstop/seplay/sestop, so the aliases must behave
+    // identically instead of falling through as unknown tags.
+    {
+        artc::AudioChannels sounds(audio_out);
+        artc::LuaEngine audio_lua;
+        Check(audio_lua.Init(&packs, ini, "windows", 1280, 720, nullptr,
+                             &audio_out, &sounds),
+              "lua init with audio");
+        auto play = [&](const char *tag, std::vector<std::pair<std::string, std::string>> attrs) {
+            return audio_lua.DispatchTag(tag, attrs, false);
+        };
+        Check(play("sfadein", {{"file", ":bgm/test.ogg"}, {"gain", "500"}, {"time", "0"}}),
+              "sfadein dispatches");
+        Check(sounds.IsPlaying("bgm"), "sfadein starts the BGM channel like splay");
+        Check(play("sfadeout", {{"time", "0"}}), "sfadeout dispatches");
+        Check(!sounds.IsPlaying("bgm"), "sfadeout stops the BGM channel like sstop");
+        Check(play("sefadein", {{"id", "1"}, {"file", ":se/test.ogg"}, {"time", "0"}}),
+              "sefadein dispatches");
+        Check(sounds.IsPlaying("1"), "sefadein starts the SE channel like seplay");
+        Check(play("sefadeout", {{"id", "1"}, {"time", "0"}}), "sefadeout dispatches");
+        Check(!sounds.IsPlaying("1"), "sefadeout stops the SE channel like sestop");
     }
 
     // ---- tag: dynamic dispatch of the described tag -----------------------

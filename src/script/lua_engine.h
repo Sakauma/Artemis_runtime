@@ -188,8 +188,11 @@ public:
     void SetBrowserHandler(std::function<void(const std::string &url)> cb) {
         browser_handler_ = std::move(cb);
     }
-    // [autosave allow=…] state; true while the engine-native autosave is on.
-    bool autosave_allowed() const { return autosave_allowed_; }
+    // [autosave allow=0|1|2] state: the original stores a three-valued mode
+    // (HENPRI.exe handler 0x1400ca2d0 compares the single byte against
+    // '0'/'1'/'2' and writes 0/1/2 into the engine context; any other value
+    // leaves it unchanged).
+    int autosave_state() const { return autosave_state_; }
 
     // Queue a completed tap. RunEnterFrame applies the script's input
     // overrides before hit-testing/dispatching it.
@@ -579,7 +582,7 @@ private:
     std::function<void(const std::string &)> stop_handler_;
     std::function<void(const std::string &)> browser_handler_;  // [openbrowser]
     std::set<std::string> callnative_seen_;   // module!method already reported
-    bool autosave_allowed_ = false;           // [autosave allow=1]
+    int autosave_state_ = 0;                  // [autosave allow=0|1|2]
     int dynamic_tag_depth_ = 0;               // [tag data=…] recursion guard
     AsbRunner* script_runner_ = nullptr; // host owns the runner
     std::deque<std::pair<std::string,

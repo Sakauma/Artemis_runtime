@@ -14,9 +14,10 @@ All notable changes to this project are recorded here. The format follows
   are the only entries of the unimplemented set that its scripts name at all
   (`callnative` 15 call sites, `autosave` 3, `openbrowser` 3, `tag` 1; the
   other 17: zero).
-  - `autosave` records the `allow` flag. The engine-native snapshot file is
-    still not written (that needs a VM-state writer); the reference title's
-    autosave is framework-level and already works.
+  - `autosave` records `allow`'s three states (0/1/2, recovered from the
+    handler's byte compares) instead of a boolean. The engine-native snapshot
+    file is still not written (that needs a VM-state writer); the reference
+    title's autosave is framework-level and already works.
   - `callnative` answers the original's "module cannot be loaded" result
     (an empty string) into the variable named by `result`, so the framework's
     `if ver == ""` branch is explicit instead of incidental.
@@ -26,10 +27,21 @@ All notable changes to this project are recorded here. The format follows
     which is what `system/ui.asb *calltag` uses.
 - `tests/host_bridge_regressions.cpp` pins all four; the suite is 36/36.
 
+- The engine's real tag table has **133 unique names**, not the 75 the four
+  contiguous string blobs suggest: each name is registered with a handler
+  function in a static initialiser. `tools/tag_registry.py` recovers that
+  map, and it shows ten groups of names sharing one handler. Six are now
+  registered here as genuine aliases: `sfadein`/`sfadeout`/`sefadein`/
+  `sefadeout` are `splay`/`sstop`/`seplay`/`sestop` (folded inside
+  `TagAudio`), `animedel` is `lydel`, and `linkreset` is `linkenable`.
+
 ### Tooling
 
 - `artc extractall <pack> -o <dir> [--ext a,b]` bulk-extracts pf8 entries, so a
   whole title's scripts can be dumped for census/diff work.
+- `tools/tag_registry.py` recovers the tag -> handler registry and the alias
+  groups from the PE plus a disassembly, so coverage is measured against the
+  engine's real table instead of a string-blob subset.
 - `tools/tag_census.py` joins the two measurements — static call sites in an
   extracted corpus and dynamic `tag[trace]` hits in run logs — into one table,
   with `--missing-only` for gap review.

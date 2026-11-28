@@ -277,14 +277,20 @@ bool LuaEngine::TagOpenBrowser(const std::string &tag, TagAttrs &m) {
 // itself waits for a VM-state writer, which is still out of scope
 // (ENGINE-REVERSE.md §4.3).
 bool LuaEngine::TagAutoSave(const std::string &tag, TagAttrs &m) {
-    if (m.count("allow")) {
-        const bool allow = m["allow"] != "0";
-        if (allow != autosave_allowed_)
-            Log(kLogInfo, std::string("autosave: engine-native autosave ") +
-                              (allow ? "enabled" : "disabled") +
-                              " (framework-owned in this title)");
-        autosave_allowed_ = allow;
-    }
+    const auto it = m.find("allow");
+    if (it == m.end()) return true;
+    // Binary evidence (HENPRI.exe 0x1400ca2d0): the handler takes allow's
+    // single byte and stores mode 0/1/2 into the engine context - it is a
+    // three-valued switch, not a boolean. Any other value leaves it unchanged.
+    const std::string &v = it->second;
+    int mode = -1;
+    if (v == "0") mode = 0;
+    else if (v == "1") mode = 1;
+    else if (v == "2") mode = 2;
+    if (mode < 0 || mode == autosave_state_) return true;
+    autosave_state_ = mode;
+    Log(kLogInfo, std::string("autosave: engine-native autosave allow=") + v +
+                      " (framework-owned in this title)");
     return true;
 }
 

@@ -17,11 +17,20 @@ namespace artc {
 
 bool LuaEngine::TagAudio(const std::string &tag, TagAttrs &m) {
     if (!sounds_) return false;
-    const bool bgm = tag == "splay" || tag == "sxfade" ||
-                     tag == "sstop" || tag == "sfade" || tag == "span";
-    const bool play = tag == "splay" || tag == "sxfade" ||
-                      tag == "seplay" || tag == "voplay" ||
-                      tag == "vbplay" || tag == "bplay" || tag == "s2play";
+    // Binary evidence (HENPRI.exe tag registry, ENGINE-REVERSE.md §1.5):
+    // sfadein/sfadeout/sefadein/sefadeout are registered to the *same*
+    // handler functions as splay/sstop/seplay/sestop, so they are the same
+    // operation under two names - fold them before the name-driven dispatch.
+    std::string op = tag;
+    if (op == "sfadein") op = "splay";
+    else if (op == "sfadeout") op = "sstop";
+    else if (op == "sefadein") op = "seplay";
+    else if (op == "sefadeout") op = "sestop";
+    const bool bgm = op == "splay" || op == "sxfade" ||
+                     op == "sstop" || op == "sfade" || op == "span";
+    const bool play = op == "splay" || op == "sxfade" ||
+                      op == "seplay" || op == "voplay" ||
+                      op == "vbplay" || op == "bplay" || op == "s2play";
     const std::string channel = bgm ? "bgm" : (m.count("id") ? m.at("id") : "0");
     const int time = m.count("time") ? std::max(0, std::atoi(m.at("time").c_str())) : 0;
     const int gain = m.count("gain") ? std::atoi(m.at("gain").c_str()) :
@@ -31,19 +40,19 @@ bool LuaEngine::TagAudio(const std::string &tag, TagAttrs &m) {
         if (m.count("file") && !m.at("file").empty()) {
             const bool loop = m.count("loop") ? m.at("loop") == "1" : bgm;
             sounds_->Play(channel, ResolvePackPath(m.at("file")),
-                           loop, gain, time, now, tag == "sxfade");
+                           loop, gain, time, now, op == "sxfade");
         }
         return true;
     }
-    if (tag == "sstop" || tag == "sestop") {
+    if (op == "sstop" || op == "sestop") {
         sounds_->Stop(channel, time, now);
         return true;
     }
-    if (tag == "sfade" || tag == "sefade") {
+    if (op == "sfade" || op == "sefade") {
         sounds_->Fade(channel, gain, time, now);
         return true;
     }
-    if (tag == "span" || tag == "sepan") {
+    if (op == "span" || op == "sepan") {
         sounds_->Pan(channel, std::atoi(m["pan"].c_str()), time, now);
         return true;
     }
