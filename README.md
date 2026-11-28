@@ -32,6 +32,26 @@
 | **JNI** | 六接口导出 + ANativeActivity + DebugBridge.nativeInstall 引导 |
 | **日志** | `OutputLog(level,msg)` → `Artemis` tag / stderr；宿主 `SetLogSink` 次级输出钩子；tag[trace] 便于移植排障 |
 
+## 平台支持
+
+| 平台 | 引擎核心（库） | 宿主 | 说明 |
+|---|---|---|---|
+| macOS (arm64) | ✓ | ✓ `artemis-mac` | Cocoa + legacy GL 宿主，实测可玩 |
+| Android | ✓ `libartemis.so` | ✓ JNI / NativeActivity | OpenSL ES 音频 |
+| OpenHarmony | ✓ | 宿主自备 | `ARTC_AUDIO_BACKEND=OHAUDIO` |
+| Linux | ✓ `HEADLESS/NULL` 构建，回归 35/35 | **不自带宿主** | 音频后端为 NULL；宿主可用 `EngineContext::SetAudioFactory` 注入自己的实现 |
+| Windows | 未验证 | — | 代码无平台特定依赖，但不在 CI 覆盖内 |
+
+音频后端由 `ARTC_AUDIO_BACKEND` 选择（`AUTO/OPENSL/OHAUDIO/APPLE/NULL`）。没有内建
+后端的平台（如 Linux 桌面）可以继承 `artc::Audio`（vorbis 解码与按键位于基类，只需
+实现 `Play/Stop/SetVolume` 等虚函数），并在 `Open()` 之前：
+
+```cpp
+artc::EngineContext ctx;
+ctx.SetAudioFactory([] { return std::make_unique<MyAudio>(); });
+ctx.Open(game_dir, "windows", {}, save_dir);
+```
+
 ## 构建
 
 依赖：CMake ≥ 3.16、C++17 编译器、**zlib**（存档/PSB/截图）。**FFmpeg**（libavformat/

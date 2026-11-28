@@ -118,7 +118,7 @@ bool EngineContext::Open(const std::string &data_dir, const std::string &os_id,
     std::vector<uint8_t> ini_bytes;
     if (packs_->Read("system.ini", ini_bytes))
         ini_.Parse(std::string(ini_bytes.begin(), ini_bytes.end()));
-    audio_ = std::make_unique<Audio>();
+    audio_ = audio_factory_ ? audio_factory_() : std::make_unique<Audio>();
     audio_->Init(packs_.get());
     sounds_ = std::make_unique<AudioChannels>(*audio_);
     stage_w_ = std::max(1, StageInt("WIDTH", 1280));

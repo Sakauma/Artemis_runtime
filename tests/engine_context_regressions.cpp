@@ -3,6 +3,7 @@
 #include "script/lua_engine.h"
 #include "pack/pack_manager.h"
 #include "pack/sha1.h"
+#include "audio/audio.h"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -172,6 +173,31 @@ int main() {
               "Lua finalizer cannot invoke a retired runner's hooks");
         Check(ctx.Start(false) && ctx.BootFramework(), "session reboots after finalizer teardown");
     }
+    // Host-supplied audio: platforms without a built-in backend (Linux/desktop)
+    // install their own sink through the factory, and Open() must use it.
+    {
+        struct CountingAudio : artc::Audio {
+            int plays = 0;
+            bool Play(const std::string &, const std::string &, bool, int) override {
+                ++plays;
+                return true;
+            }
+        };
+        artc::EngineContext injected;
+        int calls = 0;
+        CountingAudio *last = nullptr;
+        injected.SetAudioFactory([&] {
+            ++calls;
+            auto made = std::make_unique<CountingAudio>();
+            last = made.get();
+            return made;
+        });
+        Check(injected.Open(a.string(), "android"), "open with an injected audio backend");
+        Check(calls == 1 && last != nullptr, "the audio factory runs once on open");
+        Check(&injected.audio() == last, "the injected backend is the live one");
+        injected.Shutdown();
+    }
+
     ctx.Shutdown();
     fs::remove_all(root);
     return failures ? 1 : 0;

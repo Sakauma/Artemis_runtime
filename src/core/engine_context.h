@@ -16,6 +16,7 @@
 #pragma once
 #include "config/ini.h"
 
+#include <functional>
 #include <memory>
 #include "pack/pack_manager.h"
 #include <string>
@@ -87,6 +88,14 @@ public:
     PackManager &packs() { return *packs_; }
     Ini &ini() { return ini_; }
     Audio &audio() { return *audio_; }
+    // Platforms without a built-in backend (Linux/desktop hosts) can supply
+    // their own: subclass artc::Audio and override the virtual Play/Stop/
+    // SetVolume entry points (the vorbis decode and the key bookkeeping stay in
+    // the base class), then install the factory before Open(). The engine keeps
+    // the single assembly point; the host only supplies the sink.
+    void SetAudioFactory(std::function<std::unique_ptr<Audio>()> factory) {
+        audio_factory_ = std::move(factory);
+    }
     AudioChannels &sounds() { return *sounds_; }
     Compositor &compositor() { return *compositor_; }
     LuaEngine &lua() { return *lua_; }
@@ -111,6 +120,7 @@ private:
     std::unique_ptr<PackManager> packs_;
     Ini ini_;
     std::unique_ptr<Audio> audio_;
+    std::function<std::unique_ptr<Audio>()> audio_factory_;
     std::unique_ptr<AudioChannels> sounds_;
     std::unique_ptr<Compositor> compositor_;
     std::unique_ptr<LuaEngine> lua_;
