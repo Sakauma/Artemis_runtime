@@ -187,6 +187,16 @@ int main(int argc, char** argv) {
     Check(artc::DecodeNativeSave(native,decoded,save_error),save_error.c_str());
     Check(decoded.variables.at("scr")==std::string("a\0b",3) && decoded.layers.size()==1 &&
           decoded.layers[0].attrs.at("left")=="42","decode indexed native variables and command journal");
+    // An empty buffer must be rejected by the signature check, not by a
+    // memcmp() on a null data() pointer (AddressSanitizer caught exactly that
+    // before the length check was moved ahead of the signature compare).
+    {
+        const std::vector<uint8_t> empty;
+        artc::NativeSave sink; std::string why;
+        Check(!artc::DecodeNativeSave(empty,sink,why),"empty snapshot rejected");
+        const std::vector<uint8_t> four{0x42,0x4f,0x57,0x53};   // "BOWS", too short
+        Check(!artc::DecodeNativeSave(four,sink,why),"4-byte snapshot rejected");
+    }
     for(size_t i=0;i<native.size();++i) {
         auto truncated=std::vector<uint8_t>(native.begin(),native.begin()+i);
         Check(!artc::DecodeNativeSave(truncated,decoded,save_error),"truncated snapshot rejected");

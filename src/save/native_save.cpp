@@ -37,9 +37,12 @@ struct Archive {
     explicit Archive(const std::vector<uint8_t>& file,const char* magic="BOWS") {
         // Artemis 2023 builds (e.g. HENPRI Rev.3139) write the same 1003
         // archive under "BOWX"; only the signature differs.
+        // Length first: a truncated snapshot can be empty, and memcmp() on a
+        // zero-length vector's data() dereferences a null pointer.
+        if(file.size()<16 || file.size()>kMaxBytes)
+            throw std::runtime_error("wrong native save signature");
         const bool bowx=std::strcmp(magic,"BOWS")==0 && !std::memcmp(file.data(),"BOWX",4);
-        if(file.size()<16 || file.size()>kMaxBytes ||
-           (!bowx && std::memcmp(file.data(),magic,4)))
+        if(!bowx && std::memcmp(file.data(),magic,4))
             throw std::runtime_error("wrong native save signature");
         Reader h{file,4,file.size()};
         if(h.U32()!=1003)throw std::runtime_error("unsupported BOWS version");
