@@ -59,6 +59,14 @@ constexpr int kKeyTap = 1;
 // did nothing. The framework's own wheel id (the game filters key 137 out of
 // "advance the text") is not bound to an action by this title's script, but
 // PgUp/PgDn are — the backlog opens on PgUp — so the wheel drives those.
+// The engine is a library, so the host must not hardcode a title: the name is
+// taken from ARTC_APP_NAME, else the game directory's basename, else "Artemis".
+// [caption] overrides the window title at runtime.
+std::string g_app_name = "Artemis";
+static NSString *AppNameString() {
+    return [NSString stringWithUTF8String:g_app_name.c_str()] ?: @"Artemis";
+}
+
 // Set by the [caption] tag; the original titles the window with the game name
 // and version.
 NSWindow *g_main_window = nil;
@@ -234,7 +242,7 @@ struct Engine {
             @autoreleasepool {
                 if (!g_main_window) return;
                 NSString *title = [NSString stringWithUTF8String:text.c_str()];
-                [g_main_window setTitle:title ?: @"HENPRI"];
+                [g_main_window setTitle:title ?: AppNameString()];
             }
         });
         ctx->lua().SetCursorHandler([](bool hidden) {
@@ -717,7 +725,7 @@ int KeyCodeForEvent(NSEvent *event) {
 std::string WindowPrefPath() {
     const char *home = std::getenv("HOME");
     return std::string(home ? home : ".") +
-           "/Library/Application Support/HENPRI-native/window.txt";
+           ("/Library/Application Support/" + g_app_name + "/window.txt").c_str();
 }
 
 bool ReadWindowPref(int *w, int *h) {
@@ -981,6 +989,15 @@ int main(int argc, char **argv) {
             return argc < 2 ? 2 : 0;
         }
         std::string game_path = argv[1];
+        // Window/menu titles and the window-size preference folder follow the
+        // title being run, not a compiled-in name (ARTC_APP_NAME overrides).
+        if (const char *app = std::getenv("ARTC_APP_NAME"); app && *app) {
+            g_app_name = app;
+        } else {
+            std::string base = fs::path(game_path).filename().string();
+            if (base.empty()) base = fs::path(game_path).parent_path().filename().string();
+            if (!base.empty() && base != "." && base != "/") g_app_name = base;
+        }
         std::string os = "windows";
         std::string save_dir;
         auto bad = [](const std::string &message) {
@@ -1118,8 +1135,8 @@ int main(int argc, char **argv) {
             NSMenu *menubar = [[NSMenu alloc] init];
             NSMenuItem *app_item = [[NSMenuItem alloc] init];
             [menubar addItem:app_item];
-            NSMenu *app_menu = [[NSMenu alloc] initWithTitle:@"HENPRI"];
-            [app_menu addItemWithTitle:@"Quit HENPRI"
+            NSMenu *app_menu = [[NSMenu alloc] initWithTitle:AppNameString()];
+            [app_menu addItemWithTitle:[@"Quit " stringByAppendingString:AppNameString()]
                                 action:@selector(terminate:)
                          keyEquivalent:@"q"];
             [app_item setSubmenu:app_menu];
@@ -1169,7 +1186,7 @@ int main(int argc, char **argv) {
                                  NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable)
                         backing:NSBackingStoreBuffered
                           defer:NO];
-        [window setTitle:@"HENPRI"];
+        [window setTitle:AppNameString()];
         g_main_window = window;
         [window setDelegate:delegate];
         // Keep the content at the stage aspect so the SIDECUT viewport never

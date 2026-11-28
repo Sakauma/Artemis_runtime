@@ -81,6 +81,46 @@ cmake --build build-android -j8
 # 产物: build-android/libartemis.so
 ```
 
+## 作为库嵌入
+
+引擎本体是一个静态库 `artemis_core`（对外别名 `artemis::core`），不依赖任何游戏
+资产；宿主只负责窗口、输入与 GL 上下文。最小接入：
+
+```cmake
+add_subdirectory(third_party/artemis-compat)
+target_link_libraries(your_host PRIVATE artemis::core)
+```
+
+```cpp
+#include "core/engine_context.h"
+
+artc::EngineContext ctx;
+if (!ctx.Open(game_dir, "windows", {}, save_dir)) return 1;
+// Start(true) 需要一个当前 GL 上下文；纯逻辑宿主（命令行/测试）传 false。
+if (!ctx.Start(/*with_compositor=*/true)) return 1;
+
+// 每帧：把宿主事件送进去，再驱动一次逻辑/绘制。
+ctx.lua().SetMousePoint(x, y);
+ctx.lua().PushKeyDown(key);
+ctx.compositor().Draw();
+```
+
+宿主侧需要的回调（均为可选）：
+
+| 回调 | 作用 |
+|---|---|
+| `compositor().SetPresent(cb)` | `[flip]` 时请求宿主交换缓冲 |
+| `lua().SetCaptionHandler(cb)` | `[caption data=..]` 设置窗口标题 |
+| `lua().SetCursorHandler(cb)` | `[mouse hide=..]` 显示/隐藏指针 |
+| `lua().SetDialogHandler(cb)` | `[dialog]` 原生消息框/确认框/输入框 |
+| `lua().SetJumpHandler/SetCallHandler` | `[jump]`/`[call]` 换脚本 |
+
+公开头文件随 `cmake --install` 安装到 `include/artemis-compat/`；完整的宿主契约
+（Android JNI 导出、NativeActivity 入口、生命周期要求）见
+[嵌入指南](docs/embedding.md)。
+
+命令行工具与逐帧回归见下节。
+
 ## CLI 用法
 
 ```bash

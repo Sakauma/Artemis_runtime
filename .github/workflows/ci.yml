@@ -1,0 +1,76 @@
+name: ci
+
+# The repository is meant to be usable as an embedded library, so CI has to
+# prove two things: a clean checkout builds on both supported desktop
+# toolchains, and the host regression suite is green.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev
+
+      - name: Configure
+        run: >
+          cmake -S . -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DARTC_BUILD_TESTS=ON
+          -DARTC_BUILD_CLI=ON
+
+      - name: Build
+        run: cmake --build build --parallel 3
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Install (library packaging smoke test)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --install build --prefix "$RUNNER_TEMP/stage"
+          # The static engine library and the public headers must land.
+          test -n "$(find "$RUNNER_TEMP/stage" -name 'libartemis_core.a' -print -quit)"
+          test -n "$(find "$RUNNER_TEMP/stage/include" -name '*.h' -print -quit)"
+
+  cli-smoke:
+    name: artc smoke (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev
+      - name: Configure and build CLI
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_CLI=ON
+          cmake --build build --parallel 3 --target artc
+      - name: CLI rejects a non-pack path without crashing
+        run: |
+          set +e
+          ./build/artc drive . --frames 1 > /dev/null 2>&1
+          code=$?
+          set -e
+          # Non-zero is expected: "." is not a pack. What matters is that it
+          # exits instead of aborting.
+          test "$code" -ne 134
