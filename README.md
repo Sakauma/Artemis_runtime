@@ -240,7 +240,7 @@ contact sheet，便于和原版逐句比对。
 ```bash
 cmake -B build-release -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_TESTS=ON
 cmake --build build-release -j8
-ctest --test-dir build-release            # 35/35
+ctest --test-dir build-release            # 36/36
 cpack --config build-release/CPackConfig.cmake          # 二进制包
 cd build-release && cpack --config CPackSourceConfig.cmake   # 源码包
 ```

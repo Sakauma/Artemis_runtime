@@ -251,6 +251,25 @@ struct Engine {
             if (hidden) [NSCursor hide];
             else [NSCursor unhide];
         });
+        // [openbrowser] — the original hands the URL to the Windows shell. The
+        // framework only produces http(s) links (auth page, tweet button,
+        // configured link button), so anything else is refused rather than
+        // handed to the system opener.
+        ctx->lua().SetBrowserHandler([](const std::string &url) {
+            artc::Log(artc::kLogInfo, std::string("mac host: openbrowser -> ") + url);
+            @autoreleasepool {
+                NSString *s = [NSString stringWithUTF8String:url.c_str()];
+                NSURL *u = s ? [NSURL URLWithString:s] : nil;
+                NSString *scheme = [[u scheme] lowercaseString];
+                if (!u || !([scheme isEqualToString:@"http"] ||
+                            [scheme isEqualToString:@"https"])) {
+                    artc::Log(artc::kLogWarn,
+                              "mac host: openbrowser refused non-http(s) url");
+                    return;
+                }
+                [[NSWorkspace sharedWorkspace] openURL:u];
+            }
+        });
         ctx->lua().SetDialogHandler([](artc::DialogRequest &req) -> bool {
             g_dialog_open = YES;
             bool accepted = false;

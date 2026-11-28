@@ -18,7 +18,7 @@
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_TESTS=ON -DARTC_BUILD_CLI=ON
 cmake --build build -j8
-ctest --test-dir build --output-on-failure        # 期望 35/35
+ctest --test-dir build --output-on-failure        # 期望 36/36
 ```
 
 只想要库（不含宿主/命令行）：

@@ -15,7 +15,7 @@
 # a) 干净构建 + 回归
 cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_TESTS=ON -DARTC_BUILD_CLI=ON
 cmake --build build-rel -j8
-ctest --test-dir build-rel --output-on-failure        # 期望 35/35
+ctest --test-dir build-rel --output-on-failure        # 期望 36/36
 
 # b) sanitizer（ASan + UBSan）
 cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DARTC_BUILD_TESTS=ON -DARTC_BUILD_MAC_HOST=OFF \

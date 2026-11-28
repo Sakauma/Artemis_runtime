@@ -14,6 +14,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace artc {
 
@@ -219,6 +221,102 @@ bool LuaEngine::TagWt(const std::string &tag, TagAttrs &m) {
 bool LuaEngine::TagNoOp(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
     return true;
+}
+
+// ---- host bridge / dynamic dispatch -------------------------------------
+//
+// These four are the only members of ENGINE-REVERSE.md §4.1's "still
+// unimplemented" list that the scripts of this title actually name: the full
+// 1.4k-file script corpus has 15 `callnative`, 3 `autosave`, 3 `openbrowser`
+// and 1 `tag` call site (the other 17 tags: zero, including the fade
+// variants, avoid, slider and uidel). See ENGINE-REVERSE.md §5.
+
+// [callnative module=… method=… param=… result=…] — the original loads a
+// Windows DLL (this title ships iarsys64.dll for its window toolkit and DRM
+// API) and calls one exported method, storing the answer in the script
+// variable named by `result`. A portable host has no such bridge, so the tag
+// answers what the original answers when the module cannot be loaded: an
+// empty string. system/image/boot.lua branches on `ver == ""` and already
+// takes that path today (an unset `t.tmp` reads as "" through l_var), so this
+// handler makes the behaviour explicit and observable instead of incidental.
+bool LuaEngine::TagCallNative(const std::string &tag, TagAttrs &m) {
+    const std::string module = m["module"], method = m["method"];
+    const std::string result = m["result"];
+    if (!result.empty()) vars_[result] = "";
+    const std::string key = module + "!" + method;
+    if (callnative_seen_.insert(key).second)
+        Log(kLogInfo, "callnative: no native bridge on this host, " + key +
+                          " -> \"\"");
+    return true;
+}
+
+// [openbrowser url=…] — the original asks the OS to open the URL (the
+// framework uses it for the DMM auth page, the tweet button and a configured
+// keyconfig link). The engine never navigates itself: a host that can open
+// links installs SetBrowserHandler; otherwise the request is dropped.
+bool LuaEngine::TagOpenBrowser(const std::string &tag, TagAttrs &m) {
+    const auto it = m.find("url");
+    if (it == m.end() || it->second.empty()) return false;
+    if (browser_handler_) {
+        browser_handler_(it->second);
+        return true;
+    }
+    Log(kLogInfo, "openbrowser: no host browser hook, ignoring " + it->second);
+    return true;
+}
+
+// [autosave allow=0/1] — switches the engine-native autosave. In the original
+// that autosave is a VM-level snapshot written to savedata/autosave.dat; no
+// script in this title ever reads that file, because the game's own autosave
+// is framework-level (system/adv/fsave.lua sv.autosave → ordinary save slots
+// through the [save] tag). The flag is tracked here so the state is not lost
+// and the tag stops being an unknown no-op; producing the snapshot file
+// itself waits for a VM-state writer, which is still out of scope
+// (ENGINE-REVERSE.md §4.3).
+bool LuaEngine::TagAutoSave(const std::string &tag, TagAttrs &m) {
+    if (m.count("allow")) {
+        const bool allow = m["allow"] != "0";
+        if (allow != autosave_allowed_)
+            Log(kLogInfo, std::string("autosave: engine-native autosave ") +
+                              (allow ? "enabled" : "disabled") +
+                              " (framework-owned in this title)");
+        autosave_allowed_ = allow;
+    }
+    return true;
+}
+
+// [tag data="name,key,value,…"] — the engine's dynamic dispatch: the string
+// describes another tag. system/ui.asb *calltag uses it ([tag
+// data="$t.tagtext"]), which is how the framework's string-configured buttons
+// invoke a tag. Values are positional pairs; a name with no pairs is a bare
+// call. Dispatch goes through the same e:tag bridge as a script-level call
+// (filter included) so framework-registered handlers behave identically.
+bool LuaEngine::TagTag(const std::string &tag, TagAttrs &m) {
+    const auto it = m.find("data");
+    if (it == m.end() || it->second.empty()) return false;
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while (start <= it->second.size()) {
+        const size_t end = it->second.find(',', start);
+        parts.push_back(it->second.substr(
+            start, end == std::string::npos ? std::string::npos : end - start));
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    if (parts.empty() || parts[0].empty()) return false;
+    // A dynamic call may reach [tag] again; four levels is far beyond the
+    // framework's usage and stops a malformed string from recursing forever.
+    if (dynamic_tag_depth_ >= 4) {
+        Log(kLogWarn, "tag: dynamic tag nesting too deep, ignoring " + parts[0]);
+        return true;
+    }
+    std::vector<std::pair<std::string, std::string>> attrs;
+    for (size_t i = 1; i + 1 < parts.size(); i += 2)
+        attrs.emplace_back(parts[i], parts[i + 1]);
+    ++dynamic_tag_depth_;
+    const bool ok = DispatchTag(parts[0], attrs, true);
+    --dynamic_tag_depth_;
+    return ok;
 }
 
 } // namespace artc

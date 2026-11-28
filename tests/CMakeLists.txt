@@ -58,6 +58,11 @@ add_executable(runtime_regressions runtime_regressions.cpp)
 target_link_libraries(runtime_regressions PRIVATE artemis_core)
 add_test(NAME runtime_regressions COMMAND runtime_regressions)
 
+# Host-bridge tags (callnative / openbrowser / autosave / dynamic [tag]).
+add_executable(host_bridge_regressions host_bridge_regressions.cpp)
+target_link_libraries(host_bridge_regressions PRIVATE artemis_core)
+add_test(NAME host_bridge_regressions COMMAND host_bridge_regressions)
+
 add_executable(compositor_index_regressions compositor_index_regressions.cpp)
 target_link_libraries(compositor_index_regressions PRIVATE artemis_core)
 add_test(NAME compositor_index_regressions COMMAND compositor_index_regressions)

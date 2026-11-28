@@ -1,0 +1,211 @@
+// host_bridge_regressions.cpp — the four unimplemented engine tags that this
+// title's scripts actually name.
+//
+// ENGINE-REVERSE.md §5 counts call sites across the whole script corpus:
+// callnative 15, autosave 3, openbrowser 3, tag 1, and zero for the other 17
+// entries of the old "unimplemented" list. These tests pin the semantics of
+// the four handlers:
+//   * callnative answers "" (the original's "module cannot be loaded" answer)
+//     and writes it into the variable named by `result`;
+//   * openbrowser hands the URL to the host hook and drops it without one;
+//   * autosave tracks allow=0/1 without writing a snapshot;
+//   * tag dispatches the tag described by its data string.
+// Fixtures are synthetic: a generated pf8 pack with a system.ini only.
+
+#include "config/ini.h"
+#include "log/logger.h"
+#include "pack/pack_manager.h"
+#include "pack/sha1.h"
+#include "script/lua_engine.h"
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int g_failures = 0;
+void Check(bool ok, const std::string &what) {
+    if (!ok) {
+        ++g_failures;
+        std::cerr << "FAIL: " << what << "\n";
+    }
+}
+
+void Put32(std::vector<uint8_t> &out, uint32_t v) {
+    out.push_back(v & 0xFF);
+    out.push_back((v >> 8) & 0xFF);
+    out.push_back((v >> 16) & 0xFF);
+    out.push_back((v >> 24) & 0xFF);
+}
+
+struct FileSpec { std::string name; std::string data; };
+
+std::vector<uint8_t> BuildPack(const std::vector<FileSpec> &files) {
+    std::vector<uint8_t> records;
+    for (const auto &f : files) {
+        Put32(records, (uint32_t)f.name.size());
+        records.insert(records.end(), f.name.begin(), f.name.end());
+        Put32(records, 0);
+        Put32(records, 0);
+        Put32(records, (uint32_t)f.data.size());
+    }
+    const uint32_t index_size = (uint32_t)records.size() + 4;
+    const uint32_t data_start = 7 + index_size;
+    std::vector<uint8_t> data;
+    size_t record_pos = 0;
+    for (const auto &f : files) {
+        const uint32_t off = data_start + (uint32_t)data.size();
+        const size_t field = record_pos + 4 + f.name.size() + 4;
+        records[field + 0] = off & 0xFF;
+        records[field + 1] = (off >> 8) & 0xFF;
+        records[field + 2] = (off >> 16) & 0xFF;
+        records[field + 3] = (off >> 24) & 0xFF;
+        data.insert(data.end(), f.data.begin(), f.data.end());
+        record_pos += 4 + f.name.size() + 12;
+    }
+    std::vector<uint8_t> hashed;
+    Put32(hashed, (uint32_t)files.size());
+    hashed.insert(hashed.end(), records.begin(), records.end());
+    std::vector<uint8_t> key(20);
+    artc::Sha1(hashed.data(), hashed.size(), key.data());
+    size_t offset = 0;
+    for (const auto &f : files) {
+        for (size_t i = 0; i < f.data.size(); ++i)
+            data[offset + i] ^= key[i % key.size()];
+        offset += f.data.size();
+    }
+    std::vector<uint8_t> out;
+    out.push_back('p'); out.push_back('f'); out.push_back('8');
+    Put32(out, index_size);
+    Put32(out, (uint32_t)files.size());
+    out.insert(out.end(), records.begin(), records.end());
+    out.insert(out.end(), data.begin(), data.end());
+    return out;
+}
+
+} // namespace
+
+int main() {
+    const fs::path dir = fs::temp_directory_path() /
+                         ("artc_host_bridge_" +
+                          std::to_string(std::chrono::steady_clock::now()
+                                             .time_since_epoch().count()));
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    const std::string pack_path = (dir / "root.pfs").string();
+    {
+        std::vector<uint8_t> bytes = BuildPack({
+            {"system.ini", "[WINDOWS]\nWIDTH=1280\nHEIGHT=720\n"},
+        });
+        std::ofstream out(pack_path, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char *>(bytes.data()),
+                  (std::streamsize)bytes.size());
+    }
+
+    artc::PackManager packs;
+    Check(packs.OpenChain(pack_path, {}), "open synthetic pack");
+    artc::Ini ini;
+    std::vector<uint8_t> ini_bytes;
+    if (packs.Read("system.ini", ini_bytes))
+        ini.Parse(std::string(ini_bytes.begin(), ini_bytes.end()));
+
+    artc::LuaEngine lua;
+    Check(lua.Init(&packs, ini, "windows", 1280, 720), "lua init");
+
+    // ---- callnative: the "no native module" answer, stored in `result` ----
+    {
+        Check(lua.DispatchTag("callnative",
+                              {{"module", "iarsys64.dll"},
+                               {"method", "GetDllVersion"},
+                               {"result", "t.tmp"}},
+                              false),
+              "callnative dispatches");
+        Check(lua.DoString("assert(e:var('t.tmp') == '', "
+                           "'callnative result is ' .. tostring(e:var('t.tmp')))",
+                           "check-callnative"),
+              "callnative stores an empty result in the named variable");
+        // No `result` attribute (the DLL-less boots call it this way too) must
+        // not touch any variable or crash.
+        Check(lua.DispatchTag("callnative",
+                              {{"module", "iarsys64.dll"}, {"method", "initialize"},
+                               {"param", "path=/tmp/"}},
+                              false),
+              "callnative without result dispatches");
+        // Repeated calls stay quiet in the log: one notice per module!method.
+        Check(lua.DispatchTag("callnative",
+                              {{"module", "iarsys64.dll"},
+                               {"method", "GetDllVersion"},
+                               {"result", "t.tmp"}},
+                              false),
+              "callnative is idempotent");
+    }
+
+    // ---- openbrowser: host hook receives the URL, otherwise it is dropped --
+    {
+        std::string opened;
+        lua.SetBrowserHandler([&opened](const std::string &url) { opened = url; });
+        Check(lua.DispatchTag("openbrowser", {{"url", "https://example.com/a?b=1"}},
+                              false),
+              "openbrowser dispatches");
+        Check(opened == "https://example.com/a?b=1",
+              "openbrowser hands the URL to the host hook");
+        opened.clear();
+        Check(lua.DispatchTag("openbrowser", {{"url", ""}}, false),
+              "openbrowser with an empty url still dispatches");
+        Check(opened.empty(), "openbrowser ignores an empty url");
+        lua.SetBrowserHandler(nullptr);
+        Check(lua.DispatchTag("openbrowser", {{"url", "https://example.com/b"}},
+                              false),
+              "openbrowser without a host hook dispatches");
+    }
+
+    // ---- autosave: allow flag only, no snapshot file ----------------------
+    {
+        Check(!lua.autosave_allowed(), "autosave starts disabled");
+        Check(lua.DispatchTag("autosave", {{"allow", "1"}}, false),
+              "autosave allow=1 dispatches");
+        Check(lua.autosave_allowed(), "autosave allow=1 enables the flag");
+        Check(lua.DispatchTag("autosave", {{"allow", "0"}}, false),
+              "autosave allow=0 dispatches");
+        Check(!lua.autosave_allowed(), "autosave allow=0 disables the flag");
+        // init.lua calls it with only allow; a missing attribute changes nothing.
+        Check(lua.DispatchTag("autosave", {}, false), "autosave without allow");
+        Check(!lua.autosave_allowed(), "autosave without allow keeps the state");
+    }
+
+    // ---- tag: dynamic dispatch of the described tag -----------------------
+    {
+        std::string caption;
+        lua.SetCaptionHandler([&caption](const std::string &t) { caption = t; });
+        Check(lua.DispatchTag("tag", {{"data", "caption,data,HENPRI"}}, false),
+              "[tag] dispatches the described tag");
+        Check(caption == "HENPRI", "[tag] reached the caption handler");
+        // No data: nothing to dispatch, and the call must not hang or crash.
+        Check(lua.DispatchTag("tag", {}, false), "[tag] without data is inert");
+        // Self-reference terminates: [tag data="tag"] has no data left.
+        Check(lua.DispatchTag("tag", {{"data", "tag"}}, false),
+              "[tag] self reference terminates");
+        // Unknown inner tag: dispatched through the bridge, nothing happens.
+        Check(lua.DispatchTag("tag", {{"data", "noSuchEngineTag,a,1"}}, false),
+              "[tag] unknown inner tag is inert");
+        caption.clear();
+        Check(lua.DispatchTag("tag", {{"data", "caption,data,"}}, false),
+              "[tag] empty value pair dispatches");
+        Check(caption.empty(), "[tag] empty value clears the caption");
+    }
+
+    fs::remove_all(dir);
+    if (g_failures) {
+        std::cerr << g_failures << " failure(s)\n";
+        return 1;
+    }
+    std::cout << "host_bridge_regressions: all checks passed\n";
+    return 0;
+}

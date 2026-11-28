@@ -181,6 +181,15 @@ public:
     void SetStopHandler(std::function<void(const std::string &tag)> cb) {
         stop_handler_ = std::move(cb);
     }
+    // [openbrowser url=…] — the original hands the URL to the Windows shell.
+    // A host that can open links installs an opener here; without one the tag
+    // logs and drops the request (the framework's external auth / tweet /
+    // custom link buttons are the only users).
+    void SetBrowserHandler(std::function<void(const std::string &url)> cb) {
+        browser_handler_ = std::move(cb);
+    }
+    // [autosave allow=…] state; true while the engine-native autosave is on.
+    bool autosave_allowed() const { return autosave_allowed_; }
 
     // Queue a completed tap. RunEnterFrame applies the script's input
     // overrides before hit-testing/dispatching it.
@@ -335,6 +344,11 @@ private:
     bool TagSaveSs(const std::string &tag, TagAttrs &m);
     bool TagWt(const std::string &tag, TagAttrs &m);
     bool TagNoOp(const std::string &tag, TagAttrs &m);
+    // host bridge / dynamic dispatch (lua_tags_nav.cpp)
+    bool TagCallNative(const std::string &tag, TagAttrs &m);
+    bool TagOpenBrowser(const std::string &tag, TagAttrs &m);
+    bool TagAutoSave(const std::string &tag, TagAttrs &m);
+    bool TagTag(const std::string &tag, TagAttrs &m);
     // audio (lua_tags_audio.cpp)
     bool TagAudio(const std::string &tag, TagAttrs &m);
     bool TagAllSoundStopRaw(lua_State *L);
@@ -563,6 +577,10 @@ private:
     std::function<void(const std::string &, const std::string &)> jump_handler_;
     std::function<void(const std::string &, const std::string &)> call_handler_;
     std::function<void(const std::string &)> stop_handler_;
+    std::function<void(const std::string &)> browser_handler_;  // [openbrowser]
+    std::set<std::string> callnative_seen_;   // module!method already reported
+    bool autosave_allowed_ = false;           // [autosave allow=1]
+    int dynamic_tag_depth_ = 0;               // [tag data=…] recursion guard
     AsbRunner* script_runner_ = nullptr; // host owns the runner
     std::deque<std::pair<std::string,
                          std::vector<std::pair<std::string, std::string>>>> tag_queue_;

@@ -153,6 +153,14 @@ LuaEngine::TagTable() {
         {"repeatedly", &LuaEngine::TagNoOp},      {"autoskip_disable", &LuaEngine::TagNoOp},
         {"macroadd", &LuaEngine::TagNoOp},        {"macrodel", &LuaEngine::TagNoOp},
         {"loading", &LuaEngine::TagNoOp},         {"saving", &LuaEngine::TagNoOp},
+        // Host-bridge / dynamic-dispatch tags. ENGINE-REVERSE.md §5 ranks
+        // these four as the only entries of the unimplemented list that this
+        // title's scripts actually name (callnative 15 call sites, autosave 3,
+        // openbrowser 3, tag 1); the remaining 17 are never called at all.
+        {"callnative", &LuaEngine::TagCallNative},
+        {"openbrowser", &LuaEngine::TagOpenBrowser},
+        {"autosave", &LuaEngine::TagAutoSave},
+        {"tag", &LuaEngine::TagTag},
         // message-layer text pipeline
         {"caption", &LuaEngine::TagCaption},
         {"mouse", &LuaEngine::TagMouse},

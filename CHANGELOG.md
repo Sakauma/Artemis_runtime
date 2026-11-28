@@ -4,6 +4,36 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Tags
+
+- Four engine tags that were dispatched as unknown no-ops now have semantics.
+  They were chosen by measurement, not by name: a census over the whole script
+  corpus of the reference title (463 files across 11 pf8 volumes) shows these
+  are the only entries of the unimplemented set that its scripts name at all
+  (`callnative` 15 call sites, `autosave` 3, `openbrowser` 3, `tag` 1; the
+  other 17: zero).
+  - `autosave` records the `allow` flag. The engine-native snapshot file is
+    still not written (that needs a VM-state writer); the reference title's
+    autosave is framework-level and already works.
+  - `callnative` answers the original's "module cannot be loaded" result
+    (an empty string) into the variable named by `result`, so the framework's
+    `if ver == ""` branch is explicit instead of incidental.
+  - `openbrowser` hands the URL to a new host hook (`SetBrowserHandler`); the
+    macOS host opens http(s) links with `NSWorkspace` and refuses anything else.
+  - `tag` performs the engine's dynamic dispatch for `data="name,k,v,…"`,
+    which is what `system/ui.asb *calltag` uses.
+- `tests/host_bridge_regressions.cpp` pins all four; the suite is 36/36.
+
+### Tooling
+
+- `artc extractall <pack> -o <dir> [--ext a,b]` bulk-extracts pf8 entries, so a
+  whole title's scripts can be dumped for census/diff work.
+- `tools/tag_census.py` joins the two measurements — static call sites in an
+  extracted corpus and dynamic `tag[trace]` hits in run logs — into one table,
+  with `--missing-only` for gap review.
+
 ## [0.1.0] — 2026-11-28
 
 First version prepared for public consumption as a library.

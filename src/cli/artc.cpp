@@ -3,6 +3,7 @@
 //   artc list   <pack> --key <hex>            list pf8 table entries
 //   artc verify <pack> --key <hex>            decrypt-first-file magic sanity check
 //   artc extract <pack> <name> [--key <hex>] [-o out]
+//   artc extractall <pack> -o <dir> [--ext ast,lua]  bulk extract
 //   artc ini     <pack> <name> [--key <hex>]  print an ini from the pack
 //   artc runlua  <pack> <script> --key <hex> [--os <os>]  boot the Lua bridge
 #include "config/ini.h"
@@ -16,8 +17,10 @@
 #include "script/iet_interpreter.h"
 #include "util/byteutil.h"
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
@@ -38,6 +41,8 @@ int Usage() {
         "  artc list    <pack> --key <hex>\n"
         "  artc verify  <pack> --key <hex>\n"
         "  artc extract <pack> <name> [--key <hex>] [-o <out>]\n"
+        "  artc extractall <pack> -o <dir> [--ext ast,lua] [--key <hex>]\n"
+        "                       bulk-extract entries (optionally by extension)\n"
         "  artc ini     <pack> <name> [--key <hex>]\n"
         "  artc runlua  <pack> <script> --key <hex> [--os windows]\n"
         "  artc runiet  <pack> <script> --os windows   (auto key)\n"
@@ -67,6 +72,7 @@ int main(int argc, char **argv) {
     const std::string pack = argv[2];
 
     std::string key_hex, name, out_path, os_name = "windows";
+    std::string ext_filter;
     bool have_key = false;
     int frames = 3000;
     std::vector<std::string> taps;
@@ -76,6 +82,7 @@ int main(int argc, char **argv) {
         const std::string a = argv[i];
         if (a == "--key" && i + 1 < argc) { key_hex = argv[++i]; have_key = true; }
         else if (a == "-o" && i + 1 < argc) out_path = argv[++i];
+        else if (a == "--ext" && i + 1 < argc) ext_filter = argv[++i];
         else if (a == "--os" && i + 1 < argc) os_name = argv[++i];
         else if (a == "--frames" && i + 1 < argc) frames = std::atoi(argv[++i]);
         else if (a == "--tap" && i + 1 < argc) { taps.emplace_back(argv[++i]); }
@@ -119,6 +126,54 @@ int main(int argc, char **argv) {
             if (!reader.Read(e, out)) continue;
             std::printf("%-48s %s\n", e.name.c_str(), ToHex(out.data(), 8).c_str());
         }
+        return 0;
+    }
+
+    if (cmd == "extractall") {
+        // Bulk extraction for census/diff work: `--ext a,b` keeps entries whose
+        // (lowercased) suffix matches. Names are normalised to forward slashes
+        // and written under <dir>; directories are created as needed.
+        if (out_path.empty()) {
+            std::fprintf(stderr, "extractall needs -o <dir>\n");
+            return Usage();
+        }
+        std::vector<std::string> exts;
+        for (size_t start = 0; start < ext_filter.size();) {
+            size_t end = ext_filter.find(',', start);
+            if (end == std::string::npos) end = ext_filter.size();
+            std::string ext = ext_filter.substr(start, end - start);
+            for (char &c : ext) c = (char)std::tolower((unsigned char)c);
+            if (!ext.empty()) exts.push_back(ext[0] == '.' ? ext : "." + ext);
+            start = end + 1;
+        }
+        size_t written = 0;
+        for (const Pf8Entry &e : reader.Entries()) {
+            std::string rel = NormalizePackName(e.name);
+            if (!exts.empty()) {
+                std::string lower = rel;
+                for (char &c : lower) c = (char)std::tolower((unsigned char)c);
+                bool match = false;
+                for (const std::string &ext : exts)
+                    if (lower.size() >= ext.size() &&
+                        lower.compare(lower.size() - ext.size(), ext.size(), ext) == 0) {
+                        match = true;
+                        break;
+                    }
+                if (!match) continue;
+            }
+            std::vector<uint8_t> out;
+            if (!reader.Read(e, out)) continue;
+            const std::filesystem::path dest =
+                std::filesystem::path(out_path) / std::filesystem::path(rel);
+            std::error_code ec;
+            std::filesystem::create_directories(dest.parent_path(), ec);
+            FILE *fp = std::fopen(dest.string().c_str(), "wb");
+            if (!fp) continue;
+            std::fwrite(out.data(), 1, out.size(), fp);
+            std::fclose(fp);
+            ++written;
+        }
+        std::printf("extracted %zu files -> %s\n", written, out_path.c_str());
         return 0;
     }
 
