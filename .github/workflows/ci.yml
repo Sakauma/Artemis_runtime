@@ -104,23 +104,15 @@ jobs:
       - name: Install zlib (vcpkg)
         run: vcpkg install zlib:x64-windows
       - name: Configure
-        shell: pwsh
-        # Workflow logs need an authenticated token to download, but check-run
-        # annotations are readable for a public repository; surface the tail of
-        # the configure output as an annotation so the failure is diagnosable.
-        run: |
-          # Let CMake pick whichever Visual Studio the image actually ships; a
-          # hardcoded "Visual Studio 17 2022" failed because the runner has none.
-          cmake --help | Select-String -Pattern '^\s*\*?\s*Visual Studio' | ForEach-Object { $_.Line }
-          cmake -S . -B build -A x64 `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
-            -DARTC_BUILD_TESTS=ON -DARTC_BUILD_CLI=ON -DARTC_BUILD_MAC_HOST=OFF 2>&1 |
-            Tee-Object -FilePath configure.log
-          if ($LASTEXITCODE -ne 0) {
-            $tail = (Get-Content configure.log -Tail 12) -join ' || '
-            Write-Output "::error title=windows configure::$tail"
-            exit 1
-          }
+        # Known state: the hosted Windows image has no Visual Studio instance
+        # for CMake to pick (pinning "Visual Studio 17 2022" failed with "could
+        # not find any instance of Visual Studio", and auto-selection does not
+        # help). Windows is not a supported target yet; the job exists to report
+        # that fact and is continue-on-error, so it never blocks a merge.
+        run: >
+          cmake -S . -B build -A x64
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DARTC_BUILD_TESTS=ON -DARTC_BUILD_CLI=ON -DARTC_BUILD_MAC_HOST=OFF
       - name: Build
         run: cmake --build build --config Release --parallel 3
       - name: Test
