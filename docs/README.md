@@ -18,6 +18,7 @@
 | [`../AGENT.md`](../AGENT.md) | 引擎行为/分层/验证规范（**改动前必读**，中文） |
 | [`../AGENTS.md`](../AGENTS.md) | 贡献须知摘要 |
 | [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | 红线、构建测试、提交前自查、确定性 A/B 方法 |
+| [`releasing.md`](releasing.md) | 发版清单：版本来源、发布前门禁、打包、源码包自包含校验、卫生检查 |
 
 ## 引擎内部设计
 
