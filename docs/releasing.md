@@ -71,5 +71,5 @@ git push origin v<ver>
 
 ## 4. 发布后
 
-- 在 `README.md` 的“平台支持”表里更新状态（例如 Linux 实机验证结果、Windows 首次构建结果）。
+- 在 `README.md` 的“平台支持”表里更新状态（例如 Linux 实机验证结果、新增宿主）。
 - 若本次改变了宿主接口，确认 `docs/embedding.md` 与 `examples/embed` 同步。

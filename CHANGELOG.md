@@ -31,8 +31,10 @@ First version prepared for public consumption as a library.
 ### Tooling
 
 - CI covers Linux and macOS (build + 35-test suite + install/packaging smoke +
-  building `examples/embed` against the install), a sanitizer job
-  (ASan+UBSan), a CLI exit-code check and an experimental Windows job.
+  building `examples/embed` against the install), a sanitizer job (ASan+UBSan)
+  and a CLI exit-code check. Windows is deliberately not a target: the games
+  already run natively there, so the runtime exists for the platforms the
+  original engine does not cover.
 - `tools/text-calibration.sh` renders a frame at several `ARTC_TEXT_SCALE`
   factors and reports the em size each produces.
 - `artemis-mac` debug captures are named `artemis-snap-*`/`artemis-window-*`.

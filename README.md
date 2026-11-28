@@ -49,7 +49,7 @@
 | Android | ✓ `libartemis.so` | ✓ JNI / NativeActivity | OpenSL ES 音频 |
 | OpenHarmony | ✓ | 宿主自备 | `ARTC_AUDIO_BACKEND=OHAUDIO` |
 | Linux | ✓ `HEADLESS/NULL` 构建，回归 35/35 | **不自带宿主** | 音频后端为 NULL；宿主可用 `EngineContext::SetAudioFactory` 注入自己的实现 |
-| Windows | 未验证 | — | 代码无平台特定依赖，但不在 CI 覆盖内 |
+| Windows | 不适用 | — | 原版引擎本来就原生运行在 Windows 上，本项目不移植过去；源码里的 `_WIN32` 分支只是让引擎代码保持可移植，不提供 Windows 宿主 |
 
 音频后端由 `ARTC_AUDIO_BACKEND` 选择（`AUTO/OPENSL/OHAUDIO/APPLE/NULL`）。没有内建
 后端的平台（如 Linux 桌面）可以继承 `artc::Audio`（vorbis 解码与按键位于基类，只需

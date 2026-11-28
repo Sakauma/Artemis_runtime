@@ -91,33 +91,6 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1
         run: ctest --test-dir build --output-on-failure
 
-  windows-experimental:
-    # Windows is not a supported target yet (see the platform matrix in the
-    # README): the sources are free of unguarded POSIX calls, but nothing here
-    # has been run on MSVC. This job reports the state without blocking merges.
-    name: windows (experimental)
-    runs-on: windows-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      # The runner has no zlib headers; CMakeLists requires it for save/PSB/PNG.
-      - name: Install zlib (vcpkg)
-        run: vcpkg install zlib:x64-windows
-      - name: Configure
-        # Known state: the hosted Windows image has no Visual Studio instance
-        # for CMake to pick (pinning "Visual Studio 17 2022" failed with "could
-        # not find any instance of Visual Studio", and auto-selection does not
-        # help). Windows is not a supported target yet; the job exists to report
-        # that fact and is continue-on-error, so it never blocks a merge.
-        run: >
-          cmake -S . -B build -A x64
-          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-          -DARTC_BUILD_TESTS=ON -DARTC_BUILD_CLI=ON -DARTC_BUILD_MAC_HOST=OFF
-      - name: Build
-        run: cmake --build build --config Release --parallel 3
-      - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
-
   cli-smoke:
     name: artc smoke (linux)
     runs-on: ubuntu-latest
