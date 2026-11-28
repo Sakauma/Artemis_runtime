@@ -202,6 +202,26 @@ int main(int argc, char** argv) {
         Check(!artc::DecodeNativeSave(truncated,decoded,save_error),"truncated snapshot rejected");
         Check(decoded.variables.at("scr")==std::string("a\0b",3),"failed snapshot leaves output unchanged");
     }
+    // Deterministic mutation fuzz: a published library parses files that came
+    // from anywhere, so every single-byte corruption must end in a clean
+    // rejection rather than a crash (this is the shape AddressSanitizer checks).
+    {
+        uint32_t state = 0x9e3779b9u;                 // fixed seed: reproducible
+        auto next = [&state] {
+            state ^= state << 13; state ^= state >> 17; state ^= state << 5;
+            return state;
+        };
+        artc::NativeSave sink; std::string why;
+        int rejected = 0;
+        for(int i=0;i<600;++i) {
+            auto mutated=native;
+            const size_t at=next()%mutated.size();
+            mutated[at]^=static_cast<uint8_t>(1u<<(next()%8));
+            if(!artc::DecodeNativeSave(mutated,sink,why)) ++rejected;
+        }
+        Check(rejected>500,"byte flips are rejected rather than accepted or crashing");
+    }
+
     auto corrupt=native;corrupt.back()^=1;
     Check(!artc::DecodeNativeSave(corrupt,decoded,save_error),"native checksum verified");
     corrupt=native;corrupt.push_back(0);

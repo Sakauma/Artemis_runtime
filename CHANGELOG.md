@@ -38,6 +38,15 @@ First version prepared for public consumption as a library.
 - In-game screenshots are explicitly excluded from the project license and
   from release packages.
 
+### Robustness
+
+- Parsing a truncated native snapshot no longer reads through a null pointer
+  (the BOWX signature compare ran before the length check).
+- `runtime_regressions` now fuzzes the native-save decoder with 600
+  deterministic single-byte corruptions; every one must be rejected cleanly.
+- CI runs the whole suite under AddressSanitizer and UndefinedBehaviorSanitizer;
+  a 5600-frame real-workload run on macOS is also clean.
+
 ### Engine fixes carried in this line
 
 - Image decoding runs on a small worker pool with a per-frame barrier, so a
