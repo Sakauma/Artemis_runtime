@@ -109,7 +109,10 @@ jobs:
         # annotations are readable for a public repository; surface the tail of
         # the configure output as an annotation so the failure is diagnosable.
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+          # Let CMake pick whichever Visual Studio the image actually ships; a
+          # hardcoded "Visual Studio 17 2022" failed because the runner has none.
+          cmake --help | Select-String -Pattern '^\s*\*?\s*Visual Studio' | ForEach-Object { $_.Line }
+          cmake -S . -B build -A x64 `
             -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
             -DARTC_BUILD_TESTS=ON -DARTC_BUILD_CLI=ON -DARTC_BUILD_MAC_HOST=OFF 2>&1 |
             Tee-Object -FilePath configure.log
