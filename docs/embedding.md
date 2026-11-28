@@ -131,6 +131,32 @@ macOS desktop core still defaults to NULL audio. Its behavior checks live in
 `apple_audio_regressions` (macOS, needs a default output device). The Cocoa host
 is macOS-only.
 
+### Host-provided audio
+
+A platform without a built-in backend (the Linux desktop core is the common
+case) can supply its own sink instead of patching the engine. `artc::Audio`
+already owns the vorbis decoding and the per-key bookkeeping; only the playback
+entry points are virtual, so a host subclass renders PCM wherever it likes:
+
+```cpp
+struct AlsaAudio : artc::Audio {
+    bool Play(const std::string &key, const std::string &file, bool loop,
+              int vol1000) override;          // decode happens in the base class
+    void Stop(const std::string &key) override;
+    void SetVolume(const std::string &key, int vol1000) override;
+    // ...
+};
+
+artc::EngineContext ctx;
+ctx.SetAudioFactory([] { return std::make_unique<AlsaAudio>(); });
+ctx.Open(data_dir, "windows", {}, save_dir);
+```
+
+`Open()` calls the factory once; `EngineContext::audio()` then refers to the
+injected instance, and `[wait se=]`/`setonsoundfinish` keep working because the
+base class answers `IsPlaying()`/`PlaybackMs()` from the host's overrides.
+Platforms with a built-in backend ignore the factory unless it is set.
+
 If the parent already owns EGL/GLES (for example ANGLE), set `ARTC_GLES_TARGET`
 to an existing interface target that supplies both matching headers and libraries.
 Do not mix the host's ANGLE context with system EGL/GLES entry points.
