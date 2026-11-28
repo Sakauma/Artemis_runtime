@@ -47,6 +47,17 @@ grep -rn '#include "script/' src/render/          # 应为空
 grep -rn '#include "render/' src/script/*.h       # 应为空
 ```
 
+### 在 Linux 上一键复验
+
+macOS 环境跑不了 Linux 内核，仓库提供 `tools/linux-verify.sh`：上面 a)–d) 的门禁外加
+HEADLESS/NULL 配置、安装与示例构建、打包，一条命令跑完。
+
+```bash
+tools/linux-verify.sh            # 或 tools/linux-verify.sh <build-root>
+```
+
+依赖：cmake ≥ 3.16、C++17 编译器、zlib 开发包（Debian/Ubuntu 为 `zlib1g-dev`）。
+
 ## 3. 发布
 
 ```bash
