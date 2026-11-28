@@ -115,7 +115,9 @@ ctx.compositor().Draw();
 | `lua().SetDialogHandler(cb)` | `[dialog]` 原生消息框/确认框/输入框 |
 | `lua().SetJumpHandler/SetCallHandler` | `[jump]`/`[call]` 换脚本 |
 
-公开头文件随 `cmake --install` 安装到 `include/artemis-compat/`；完整的宿主契约
+`examples/embed/` 是一个可编译运行的完整例子（`cmake -S examples/embed -B build
+-DCMAKE_PREFIX_PATH=<安装前缀>`）。公开头文件随 `cmake --install` 安装到
+`include/artemis-compat/`；完整的宿主契约
 （Android JNI 导出、NativeActivity 入口、生命周期要求）见
 [嵌入指南](docs/embedding.md)。
 

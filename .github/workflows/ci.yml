@@ -52,6 +52,19 @@ jobs:
           test -n "$(find "$RUNNER_TEMP/stage" -name 'libartemis_core.a' -print -quit)"
           test -n "$(find "$RUNNER_TEMP/stage/include" -name '*.h' -print -quit)"
 
+      - name: Build the embedding example against the install
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S examples/embed -B embed-build -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/stage"
+          cmake --build embed-build
+          # No data directory given: the example must exit 2 (usage), not crash.
+          set +e
+          ./embed-build/embed > /dev/null 2>&1
+          code=$?
+          set -e
+          test "$code" -eq 2
+
   cli-smoke:
     name: artc smoke (linux)
     runs-on: ubuntu-latest
