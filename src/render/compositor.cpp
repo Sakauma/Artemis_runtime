@@ -2142,15 +2142,6 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         (stroke_shadow == style.end() ? 0u :
          static_cast<uint32_t>(strtoul(stroke_shadow->second.c_str(), nullptr, 16)));
     const int shadow_px = text_shadow ? shadow : 0;
-    if (std::getenv("ARTC_LAYER_TRACE"))
-        Log(kLogInfo, "text-metrics: size=" + std::to_string((int)size) +
-                          " font_height=" + std::to_string(font_height) +
-                          " scale_h=" + std::to_string(scale) +
-                          " scale_em=" + std::to_string(stbtt_ScaleForMappingEmToPixels(info, 1.0f)) +
-                          " em_px=" + std::to_string(EmPixelsForSize(size, text_scale, font_height, units_per_em)) +
-                          " em_gain=" + std::to_string(EmToSpanRatio(font_height, units_per_em)) +
-                          " shadow=" + std::to_string(shadow) +
-                          " shadow_color=" + std::to_string(shadow_color));
 
     int ascent = 0, descent = 0, linegap = 0;
     stbtt_GetFontVMetrics(info, &ascent, &descent, &linegap);
@@ -2158,6 +2149,16 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     // typographic em box. Using it as a baseline pushes centered button
     // captions below their scripted top and inflates every line's spacing.
     stbtt_GetFontVMetricsOS2(info, &ascent, &descent, &linegap);
+    if (std::getenv("ARTC_LAYER_TRACE"))
+        Log(kLogInfo, "text-metrics: size=" + std::to_string((int)size) +
+                          " font_height=" + std::to_string(font_height) +
+                          " scale_h=" + std::to_string(scale) +
+                          " scale_em=" + std::to_string(stbtt_ScaleForMappingEmToPixels(info, 1.0f)) +
+                          " em_px=" + std::to_string(EmPixelsForSize(size, text_scale, font_height, units_per_em)) +
+                          " em_gain=" + std::to_string(EmToSpanRatio(font_height, units_per_em)) +
+                          " linegap=" + std::to_string(linegap) +
+                          " shadow=" + std::to_string(shadow) +
+                          " shadow_color=" + std::to_string(shadow_color));
     const float sascent = ascent * scale;
     // spacemiddle separates the reserved ruby row from the main glyph row.
     // It is often negative; omitting rubysize makes adjacent lines overlap.
