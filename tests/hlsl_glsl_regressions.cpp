@@ -32,7 +32,11 @@ float4 ps(float2 uv : TEXCOORD0) : COLOR
     Check(Has(glsl, "uniform sampler2D textureFore;"), "register sampler -> uniform + alias");
     Check(!Has(glsl, "register"), "no register left");
     Check(Has(glsl, "void main()"), "ps -> main");
-    Check(Has(glsl, "vec2 uv = resultCoord1;"), "uv bound to varying");
+    // TEXCOORD<n> maps to resultCoord<n>; the layer vertex shader feeds both
+    // varyings with the quad UV (see layer_shader.cpp), so either would sample
+    // correctly, but the mapping has to stay stable for the rest of the file.
+    Check(Has(glsl, "vec2 uv = resultCoord0;"), "TEXCOORD0 bound to resultCoord0");
+    Check(Has(glsl, "varying vec2 resultCoord0;"), "varying declared for resultCoord0");
     Check(Has(glsl, "texture2D(textureFore"), "tex2D -> texture2D");
     Check(Has(glsl, "vec4 c"), "float4 -> vec4");
     Check(Has(glsl, "mix(c.rgb"), "lerp -> mix");

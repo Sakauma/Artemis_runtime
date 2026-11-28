@@ -54,12 +54,12 @@ int main() {
     // ---- miss then hit: the same key resolves the same entry, no re-raster ----
     const size_t m0 = atlas.Misses(), h0 = atlas.Hits();
     const artc::GlyphAtlas::Entry *e1 =
-        atlas.Lookup(&info, {glyph_a, s32, 0, 0xffffff, 0});
+        atlas.Lookup(&info, {glyph_a, /*face*/0, s32, /*outline*/0, 0xffffff, 0});
     Check(e1 != nullptr, "first lookup places a cell");
     if (!e1) return 1;
     Check(atlas.Misses() == m0 + 1, "first lookup is a miss");
     const artc::GlyphAtlas::Entry *e1b =
-        atlas.Lookup(&info, {glyph_a, s32, 0, 0xffffff, 0});
+        atlas.Lookup(&info, {glyph_a, /*face*/0, s32, /*outline*/0, 0xffffff, 0});
     Check(e1b == e1, "repeat lookup returns the same entry");
     Check(atlas.Hits() == h0 + 1, "repeat lookup is a hit");
     Check(atlas.Misses() == m0 + 1, "repeat lookup adds no miss");
@@ -84,15 +84,15 @@ int main() {
 
     // ---- style variations are distinct cache keys ----
     const artc::GlyphAtlas::Entry *outline =
-        atlas.Lookup(&info, {glyph_a, s32, 2, 0xffffff, 0x000000});
+        atlas.Lookup(&info, {glyph_a, /*face*/0, s32, /*outline*/2, 0xffffff, 0x000000});
     Check(outline != nullptr && outline != e1, "outline variant is a new cell");
     Check(outline->w == e1->w + 4 && outline->h == e1->h + 4,
           "outline padding widens the cell");
     const artc::GlyphAtlas::Entry *bigger =
-        atlas.Lookup(&info, {glyph_a, s48, 0, 0xffffff, 0});
+        atlas.Lookup(&info, {glyph_a, /*face*/0, s48, /*outline*/0, 0xffffff, 0});
     Check(bigger != e1 && bigger->w > e1->w, "scale variant is a new, larger cell");
     const artc::GlyphAtlas::Entry *recolor =
-        atlas.Lookup(&info, {glyph_a, s32, 0, 0xff0000, 0});
+        atlas.Lookup(&info, {glyph_a, /*face*/0, s32, /*outline*/0, 0xff0000, 0});
     Check(recolor != e1, "color variant is a new cell");
 
     // ---- cells on the same page do not overlap ----
@@ -106,19 +106,38 @@ int main() {
 
     // ---- page generation advances on placement only ----
     const uint64_t gen = atlas.Pages()[e1->page].generation;
-    atlas.Lookup(&info, {glyph_a, s32, 0, 0xffffff, 0}); // hit
+    atlas.Lookup(&info, {glyph_a, /*face*/0, s32, /*outline*/0, 0xffffff, 0}); // hit
     Check(atlas.Pages()[e1->page].generation == gen, "hit does not touch the page");
-    atlas.Lookup(&info, {glyph_a, s32, 1, 0xffffff, 0}); // new placement
+    atlas.Lookup(&info, {glyph_a, /*face*/0, s32, /*outline*/1, 0xffffff, 0}); // new placement
     Check(atlas.Pages()[e1->page].generation == gen + 1,
           "placement bumps the page generation");
 
     // ---- invalidate drops everything; the next lookup re-rasterizes ----
     atlas.Invalidate();
     Check(atlas.Pages().empty(), "invalidate clears pages");
-    Check(atlas.Lookup(&info, {glyph_a, s32, 0, 0xffffff, 0}) != nullptr,
+    Check(atlas.Lookup(&info, {glyph_a, /*face*/0, s32, /*outline*/0, 0xffffff, 0}) != nullptr,
           "lookup after invalidate re-places");
     Check(atlas.Misses() == m0 + 6, "post-invalidate lookup is a miss");
     Check(!atlas.WasReset(), "manual invalidate is not an eviction");
+
+    // ---- face isolation: two live faces must not share a cell ----
+    // Regression for the save UI, which alternates a Latin and a CJK face per
+    // slot: keying only by glyph index served the previous face's pixels and
+    // the already-drawn text turned into different characters on screen.
+    const artc::GlyphAtlas::Entry *f0 =
+        atlas.Lookup(&info, {glyph_a, /*face*/0, s32, /*outline*/0, 0xffffff, 0});
+    const artc::GlyphAtlas::Entry *f1 =
+        atlas.Lookup(&info, {glyph_a, /*face*/1, s32, /*outline*/0, 0xffffff, 0});
+    Check(f0 != nullptr && f1 != nullptr, "both faces resolve a cell");
+    Check(f0 != f1, "a different face gets its own cell");
+    // Distinct cells: the entry only carries UVs, so their atlas position is
+    // what has to differ (identical glyphs have identical sizes/offsets).
+    Check(f0 && f1 && !(f0->u0 == f1->u0 && f0->v0 == f1->v0),
+          "cells of different faces sit at different atlas positions");
+    Check(atlas.Lookup(&info, {glyph_a, /*face*/1, s32, /*outline*/0, 0xffffff, 0}) == f1,
+          "the same face key is stable");
+    Check(atlas.Lookup(&info, {glyph_a, /*face*/0, s32, /*outline*/0, 0xffffff, 0}) == f0,
+          "switching back reuses the original face cell");
 
     if (g_failures == 0) std::cout << "glyph_atlas_regressions: ok\n";
     return g_failures == 0 ? 0 : 1;

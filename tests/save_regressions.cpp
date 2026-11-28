@@ -61,7 +61,13 @@ int main() {
         Check(artc::WriteSaveFile(target, bytes), "atomic write succeeds");
         std::vector<uint8_t> back;
         Check(artc::ReadSaveFile(target, back) && back == bytes, "read-back matches");
-        Check(artc::SavePath(dir.string(), "system.dat") == target,
+        // SavePath canonicalises the base (the chain directory's savedata/ is a
+        // symlink, and on macOS /var resolves to /private/var), so the expected
+        // value is the canonical form, not the literal temp path.
+        std::error_code canon_ec;
+        const std::string target_canon =
+            fs::weakly_canonical(dir / "system.dat", canon_ec).string();
+        Check(artc::SavePath(dir.string(), "system.dat") == target_canon,
               "SavePath joins the directory");
         Check(artc::SavePath(dir.string(), "../escape.dat").empty(),
               "SavePath rejects escapes");
