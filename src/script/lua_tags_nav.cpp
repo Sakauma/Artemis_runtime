@@ -1,9 +1,12 @@
-// lua_tags_nav.cpp — script-flow control and system save.
+// lua_tags_nav.cpp — script-flow control, system save and host bridge.
 //
 // jump/call/stop/return drive the native runner through the host hooks;
 // reset/exit terminate the flow; wait/wt gate the runner on time, input,
 // animation or a specific voice; save/load/takess/savess persist and
-// restore the engine state.
+// restore the engine state. The tail of the file holds the only tags of the
+// engine's unimplemented list that this title's scripts name: the native
+// bridge stub, external-browser handoff, the autosave flag and the dynamic
+// [tag data="name,k,v,…"] dispatcher.
 #include "script/lua_engine.h"
 #include "render/compositor.h"
 #include "render/video_player.h"
