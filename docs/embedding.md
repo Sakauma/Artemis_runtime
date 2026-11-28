@@ -115,7 +115,7 @@ background/resume acceptance must be reported separately from fake-EGL tests.
 | Platform | AUTO graphics | AUTO audio |
 | --- | --- | --- |
 | Android | GLES | OpenSL ES |
-| OpenHarmony | GLES | OHAudio |
+| OpenHarmony | GLES | OHAudio | *(inherited from upstream, not a supported target of this project)* |
 | iOS | GLES | APPLE (AudioUnit RemoteIO) |
 | Desktop core | Headless | Null |
 
