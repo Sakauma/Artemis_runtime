@@ -104,12 +104,20 @@ jobs:
       - name: Install zlib (vcpkg)
         run: vcpkg install zlib:x64-windows
       - name: Configure
-        run: >
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
-          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
-          -DARTC_BUILD_TESTS=ON
-          -DARTC_BUILD_CLI=ON
-          -DARTC_BUILD_MAC_HOST=OFF
+        shell: pwsh
+        # Workflow logs need an authenticated token to download, but check-run
+        # annotations are readable for a public repository; surface the tail of
+        # the configure output as an annotation so the failure is diagnosable.
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DARTC_BUILD_TESTS=ON -DARTC_BUILD_CLI=ON -DARTC_BUILD_MAC_HOST=OFF 2>&1 |
+            Tee-Object -FilePath configure.log
+          if ($LASTEXITCODE -ne 0) {
+            $tail = (Get-Content configure.log -Tail 12) -join ' || '
+            Write-Output "::error title=windows configure::$tail"
+            exit 1
+          }
       - name: Build
         run: cmake --build build --config Release --parallel 3
       - name: Test
