@@ -102,6 +102,8 @@ add_library(artemis_core STATIC ${ARTC_CORE_SOURCES})
 add_library(artemis::core ALIAS artemis_core)
 set_target_properties(artemis_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(artemis_core PUBLIC cxx_std_17)
+# Version string for hosts/tools (artc --version); consumers see it too.
+target_compile_definitions(artemis_core PUBLIC ARTC_VERSION="${PROJECT_VERSION}")
 target_compile_options(artemis_core PRIVATE -Wall -Wextra)
 target_include_directories(artemis_core PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/render
