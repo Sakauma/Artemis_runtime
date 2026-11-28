@@ -100,9 +100,13 @@ jobs:
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+      # The runner has no zlib headers; CMakeLists requires it for save/PSB/PNG.
+      - name: Install zlib (vcpkg)
+        run: vcpkg install zlib:x64-windows
       - name: Configure
         run: >
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           -DARTC_BUILD_TESTS=ON
           -DARTC_BUILD_CLI=ON
           -DARTC_BUILD_MAC_HOST=OFF
