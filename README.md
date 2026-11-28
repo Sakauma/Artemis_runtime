@@ -161,6 +161,22 @@ com.ies_net.artemis.debug.DebugBridge.nativeInstall(
 提供：把该文件一并放入 app 模块（与 `DebugBridge` 同级包路径）即可。缺少它时 `[dialog]`
 会被当作取消，游戏改用默认名继续（不会卡死）。
 
+## 发布
+
+版本历史见 [CHANGELOG.md](CHANGELOG.md)。用 CPack 生成带版本号的发布物：
+
+```bash
+cmake -B build-release -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_TESTS=ON
+cmake --build build-release -j8
+ctest --test-dir build-release            # 35/35
+cpack --config build-release/CPackConfig.cmake          # 二进制包
+cd build-release && cpack --config CPackSourceConfig.cmake   # 源码包
+```
+
+产物形如 `artemis-compat-0.1.0-<系统>-<架构>.tar.gz` 与 `artemis-compat-0.1.0.tar.gz`。
+源码包自包含：解到空目录后 `cmake -B build && cmake --build build && ctest` 可直接通过。
+**游戏截图与任何游戏资产都不会进入发布包**（见 `screenshots/NOTICE.md`）。
+
 ## 非目标 / 已知缺口
 
 - E-mote **非完整 SDK 等价**：有有限网格形变、部分模板/容器遍历与 stencil alpha mask 合成，但不保证任意模板实例化、所有 stencil 模式、复杂继承/深度/混合或独立阴影/光照模型；帧曲线 `zcc/ccc/cc` 仅接受、不应用，粒子/物理未实现。多文件 PSB 仍拒绝，ETC1/PVRTC 仍不支持

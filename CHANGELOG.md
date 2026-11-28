@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] — 2026-11-28
+
+First version prepared for public consumption as a library.
+
+### Library surface
+
+- `artemis::core` is installable and consumable via
+  `find_package(artemis_compat 0.1 REQUIRED)`; engine headers and the vendored
+  Lua headers ship with it.
+- `examples/embed/` is a minimal, buildable host showing the
+  open/start/draw lifecycle.
+- The macOS host no longer hardcodes a title: window/menu titles and the
+  window-size preference folder follow `ARTC_APP_NAME` or the data
+  directory's name, and `[caption]` overrides the title at runtime.
+- Release packaging through CPack (`TGZ` binary and source packages); the
+  source package builds and passes the test suite on its own.
+
+### Quality gates
+
+- The host regression suite is green on macOS (35/35) and covered by CI on
+  Linux and macOS, including an install/packaging smoke test.
+- The suite gained a glyph-atlas face-isolation regression (two live faces
+  must never share an atlas cell).
+
+### Documentation
+
+- `ENGINE-REVERSE.md`: the engine's built-in tag table (75 tags), the `font`
+  attribute vocabulary and easing names, recovered from the shipped binary
+  and mapped against this implementation.
+- `THIRD_PARTY_NOTICES.md` now covers the `stb_image` and `stb_truetype`
+  copies vendored under `src/render/`.
+- In-game screenshots are explicitly excluded from the project license and
+  from release packages.
+
+### Engine fixes carried in this line
+
+- Image decoding runs on a small worker pool with a per-frame barrier, so a
+  scene change no longer stalls on 2-3 synchronous PNG decodes; results are
+  cached by file and reused within a burst.
+- A `lyc` that resolves synchronously (cache hit) now supersedes in-flight
+  decodes for that layer, fixing layered character parts that were drawn with
+  the previous image's pixels.
+- `[font size=…]` overrides live for one message instead of leaking into the
+  rest of the scene, which doubled the text size and pushed it off-screen.
+- Mouse wheel / trackpad scrolling is delivered to the engine (backlog).
+- `[caption]` and `[mouse]` tags are implemented.
+
+[0.1.0]: https://example.invalid/artemis-compat/releases/tag/v0.1.0

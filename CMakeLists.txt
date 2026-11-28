@@ -181,6 +181,31 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/lua-5.1.5/src/
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/artemis-compat/third_party/lua-5.1.5/src
         FILES_MATCHING PATTERN "*.h")
 
+# ---- release packaging (standalone builds only) ----
+# CPack is enabled only when this project is the top-level one, so embedding it
+# with add_subdirectory() does not inject packaging targets into the consumer.
+if(_artc_standalone)
+    set(CPACK_PACKAGE_NAME "artemis-compat")
+    set(CPACK_PACKAGE_VENDOR "artemis-compat")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+        "Artemis Engine compatible runtime (library + Android JNI + macOS host)")
+    set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+    set(CPACK_PACKAGE_CONTACT "artemis-compat developers")
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+    set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
+    set(CPACK_GENERATOR "TGZ")
+    set(CPACK_SOURCE_GENERATOR "TGZ")
+    # The in-game screenshots document a rendering fix but belong to the game's
+    # rights holders (see screenshots/NOTICE.md), so they never ship.
+    set(CPACK_IGNORE_FILES "/build[^/]*/;/screenshots/;\\.git/;\\.DS_Store")
+    set(CPACK_SOURCE_IGNORE_FILES
+        "/build[^/]*/;/\\.git/;/screenshots/;/\\.DS_Store;\\.github/")
+    set(CPACK_PACKAGE_FILE_NAME
+        "${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
+    set(CPACK_SOURCE_PACKAGE_FILE_NAME "${CPACK_PACKAGE_NAME}-${CPACK_PACKAGE_VERSION}")
+    include(CPack)
+endif()
+
 # ---- find_package (artemis_compat) support ----
 include(CMakePackageConfigHelpers)
 install(EXPORT artemis_compatTargets

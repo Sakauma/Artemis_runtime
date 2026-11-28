@@ -19,6 +19,20 @@ own source code under `src/`, `CMakeLists.txt`, and the documentation.
 - License: dual public-domain / MIT (see the file header comment).
 - Vendored as-is; used for Ogg Vorbis decoding.
 
+## stb_image (`src/render/stb_image.h`)
+- Author: Sean Barrett (nothings.org); (c) 2017 Sean Barrett
+- License: dual public-domain / MIT (see the file header comment).
+- Vendored inside `src/render/` because the decoder is compiled into the GL
+  translation unit (`STB_IMAGE_IMPLEMENTATION` lives in `compositor.cpp`).
+  Used to decode PNG/JPEG/BMP sprites and backgrounds.
+
+## stb_truetype (`src/render/stb_truetype.h`)
+- Author: Sean Barrett (nothings.org); (c) 2017 Sean Barrett
+- License: dual public-domain / MIT (see the file header comment).
+- Vendored inside `src/render/`; the implementation lives in
+  `glyph_atlas.cpp` and the header is also consumed by the compositor's text
+  rasteriser. Used for font metrics and glyph rasterisation.
+
 ## bc7decomp (`src/render/bc7decomp.{h,cpp}`)
 - Author: Richard Geldreich, Jr. (richgel999), 2020-03-31
 - Upstream: https://github.com/richgel999/bc7enc
