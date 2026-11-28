@@ -3,6 +3,7 @@
 自研、可自行编译的 Artemis Engine 兼容运行时：产出安卓 `libartemis.so`，
 保留原有 JNI 导出和 NativeActivity 入口。Tyranor-Next 及原始 Android 壳的
 接口要求、已知缺口和验证状态见[嵌入指南](docs/embedding.md#android-host-contract)。
+文档入口见 [docs/README.md](docs/README.md)。
 
 > **开发约束**：按文件格式、接口、标签语义和输入/输出行为定义兼容范围；
 > 不复制或改写未经许可的第三方实现。不含 emote（M2 闭源中间件）等闭源组件，
