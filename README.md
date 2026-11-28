@@ -191,6 +191,9 @@ com.ies_net.artemis.debug.DebugBridge.nativeInstall(
 GPL 不涵盖第三方组件——各组件按其自身许可分发（见 `THIRD_PARTY_NOTICES.md`）。
 不含任何游戏资产、官方二进制或按标题的密钥。
 
+> `screenshots/` 是运行时画面截图，用于说明文本渲染修复前后差异，其画面版权归
+> 游戏权利方所有，**不纳入本项目的 GPL 授权**，发布二进制/打包时请自行移除。
+
 ## 目录结构
 
 ```text
