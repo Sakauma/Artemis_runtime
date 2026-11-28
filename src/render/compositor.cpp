@@ -2093,8 +2093,18 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         stbtt_GetFontVMetricsOS2(info, &height_ascent, &height_descent, nullptr))
         font_height = height_ascent - height_descent;
     if (font_height <= 0) return false;
+    // GDI (the original engine maps `size` onto lfHeight, a character height)
+    // and this rasteriser disagree about what "size" means by the ratio between
+    // a font's ascender-to-descender span and its em. ARTC_TEXT_SCALE lets the
+    // two be matched against the PC build without a rebuild; 1.0 keeps the
+    // current layout.
+    static const float text_scale = [] {
+        const char *v = std::getenv("ARTC_TEXT_SCALE");
+        const float parsed = v ? std::atof(v) : 0.0f;
+        return (parsed > 0.2f && parsed < 5.0f) ? parsed : 1.0f;
+    }();
     const auto height_scale = [font_height](float pixels) {
-        return pixels / static_cast<float>(font_height);
+        return pixels * text_scale / static_cast<float>(font_height);
     };
     const float scale = height_scale(size);
     if (std::getenv("ARTC_LAYER_TRACE"))

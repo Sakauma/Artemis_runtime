@@ -181,6 +181,18 @@ com.ies_net.artemis.debug.DebugBridge.nativeInstall(
 提供：把该文件一并放入 app 模块（与 `DebugBridge` 同级包路径）即可。缺少它时 `[dialog]`
 会被当作取消，游戏改用默认名继续（不会卡死）。
 
+## 诊断开关
+
+引擎的调试通道都由环境变量打开，默认全部关闭，不影响发行构建：
+
+| 变量 | 作用 |
+|---|---|
+| `ARTC_TEXT_SCALE=f` | 文字缩放系数（默认 1.0）。原版走 Windows GDI，`size` 是字符高度（em）；本引擎把 `size` 映射到字体的升部-降部跨度，两者差一个比值，这个系数用于和原版逐句对齐 |
+| `ARTC_FIXED_CLOCK=1` | 用帧号驱动游戏时间，使同一脚本的两次运行完全可复现（A/B 与回归用） |
+| `ARTC_PARALLEL_DECODE=0` / `ARTC_DECODE_THREADS=N` | 关闭并行解码 / 指定解码线程数（等价性对照） |
+| `ARTC_LAYER_TRACE=1` | 打印 `lyc`/`lyprop`/字体/文本排版事件的详细轨迹 |
+| `ARTC_FRAME_TRACE=1` | 打印慢帧（≥40ms）、慢解码与解码批次耗时 |
+
 ## 发布
 
 版本历史见 [CHANGELOG.md](CHANGELOG.md)。用 CPack 生成带版本号的发布物：
