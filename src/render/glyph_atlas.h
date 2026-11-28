@@ -35,13 +35,21 @@ public:
         int outline = 0;           // outline radius in pixels
         uint32_t color = 0;        // fill 0xRRGGBB
         uint32_t outline_color = 0;
+        // Drop shadow: offset in pixels down-right, 0 = none. Part of the key
+        // because the cell is rasterised differently (extra padding plus the
+        // shadow layer) — sharing a cell across settings would show the wrong
+        // shadow, exactly like sharing one across faces showed the wrong glyphs.
+        int shadow = 0;
+        uint32_t shadow_color = 0;
         bool operator<(const Key &o) const {
             if (glyph != o.glyph) return glyph < o.glyph;
             if (face != o.face) return face < o.face;
             if (scale != o.scale) return scale < o.scale;
             if (outline != o.outline) return outline < o.outline;
             if (color != o.color) return color < o.color;
-            return outline_color < o.outline_color;
+            if (outline_color != o.outline_color) return outline_color < o.outline_color;
+            if (shadow != o.shadow) return shadow < o.shadow;
+            return shadow_color < o.shadow_color;
         }
     };
     struct Entry {

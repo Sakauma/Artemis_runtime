@@ -36,7 +36,11 @@ const GlyphAtlas::Entry *GlyphAtlas::Lookup(const stbtt_fontinfo *info,
     int gw = 0, gh = 0, xoff = 0, yoff = 0;
     uint8_t *bmp = stbtt_GetGlyphBitmap(info, key.scale, key.scale, key.glyph,
                                         &gw, &gh, &xoff, &yoff);
-    const int cw = gw + 2 * key.outline, ch = gh + 2 * key.outline;
+    // A shadow adds padding down-right; the glyph itself stays at (outline,
+    // outline), so with shadow == 0 the cell is byte-identical to before.
+    const int shadow_pad = key.shadow > 0 ? key.shadow : 0;
+    const int cw = gw + 2 * key.outline + shadow_pad;
+    const int ch = gh + 2 * key.outline + shadow_pad;
     if (cw + 2 > Page::kWidth || ch + 2 > Page::kHeight) {
         stbtt_FreeBitmap(bmp, nullptr);
         return nullptr; // legacy degenerate-width failure
@@ -63,14 +67,39 @@ const GlyphAtlas::Entry *GlyphAtlas::Lookup(const stbtt_fontinfo *info,
                             border = std::max(border,
                                               cov[static_cast<size_t>(yy) * cw + xx]);
                     }
-            const float edge = border / 255.f * (1 - fill), alpha = fill + edge;
-            if (alpha <= 0) continue;
-            for (int c = 0; c < 3; ++c) {
-                const int shift = (2 - c) * 8;
-                pixels[off * 4 + c] = static_cast<uint8_t>(
-                    (((key.color >> shift) & 255) * fill +
-                     ((key.outline_color >> shift) & 255) * edge) /
-                    alpha);
+            const float edge = border / 255.f * (1 - fill);
+            float alpha = fill + edge;
+            // Shadow sits *under* the glyph: composite the existing fill/outline
+            // result over the shifted coverage.
+            float sh = 0;
+            if (shadow_pad > 0) {
+                const int sx = x - shadow_pad, sy = y - shadow_pad;
+                if (sx >= 0 && sx < cw && sy >= 0 && sy < ch)
+                    sh = cov[static_cast<size_t>(sy) * cw + sx] / 255.f;
+            }
+            if (alpha <= 0 && sh <= 0) continue;
+            if (sh > 0) {
+                const float out_a = alpha + sh * (1 - alpha);
+                for (int c = 0; c < 3; ++c) {
+                    const int shift = (2 - c) * 8;
+                    const float own = alpha > 0
+                        ? (((key.color >> shift) & 255) * fill +
+                           ((key.outline_color >> shift) & 255) * edge) / alpha
+                        : 0.0f;
+                    const float over = ((key.shadow_color >> shift) & 255) * sh * (1 - alpha);
+                    pixels[off * 4 + c] = out_a > 0
+                        ? static_cast<uint8_t>(std::lround((own * alpha + over) / out_a))
+                        : 0;
+                }
+                alpha = out_a;
+            } else {
+                for (int c = 0; c < 3; ++c) {
+                    const int shift = (2 - c) * 8;
+                    pixels[off * 4 + c] = static_cast<uint8_t>(
+                        (((key.color >> shift) & 255) * fill +
+                         ((key.outline_color >> shift) & 255) * edge) /
+                        alpha);
+                }
             }
             pixels[off * 4 + 3] = static_cast<uint8_t>(std::lround(alpha * 255));
         }

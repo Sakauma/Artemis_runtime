@@ -2109,13 +2109,6 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     };
     const int units_per_em = static_cast<int>(std::lround(1.0 / stbtt_ScaleForMappingEmToPixels(info, 1.0f)));
     const float scale = height_scale(size);
-    if (std::getenv("ARTC_LAYER_TRACE"))
-        Log(kLogInfo, "text-metrics: size=" + std::to_string((int)size) +
-                          " font_height=" + std::to_string(font_height) +
-                          " scale_h=" + std::to_string(scale) +
-                          " scale_em=" + std::to_string(stbtt_ScaleForMappingEmToPixels(info, 1.0f)) +
-                          " em_px=" + std::to_string(EmPixelsForSize(size, text_scale, font_height, units_per_em)) +
-                          " em_gain=" + std::to_string(EmToSpanRatio(font_height, units_per_em)));
     if (!std::isfinite(scale) || scale <= 0) return false;
     const int outline = std::clamp(static_cast<int>(number("outline", 0)), 0, 8);
     const float tracking = number("kerning", 0);
@@ -2136,6 +2129,29 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     const auto stroke = style.find("outlinecolor");
     const uint32_t outline_color = stroke == style.end() ? 0 :
         static_cast<uint32_t>(strtoul(stroke->second.c_str(), nullptr, 16));
+    // Text shadow is opt-in until it has been compared with the original build
+    // on a real window (the project rule: an unverified render change never
+    // becomes the default). ARTC_TEXT_SHADOW=1 turns the atlas shadow on; the
+    // tag's shadow/shadowcolor then decide the offset and colour.
+    static const bool text_shadow = [] {
+        const char *v = std::getenv("ARTC_TEXT_SHADOW");
+        return v && *v == '1';
+    }();
+    const auto stroke_shadow = style.find("shadowcolor");
+    const uint32_t shadow_color = !text_shadow ? 0 :
+        (stroke_shadow == style.end() ? 0u :
+         static_cast<uint32_t>(strtoul(stroke_shadow->second.c_str(), nullptr, 16)));
+    const int shadow_px = text_shadow ? shadow : 0;
+    if (std::getenv("ARTC_LAYER_TRACE"))
+        Log(kLogInfo, "text-metrics: size=" + std::to_string((int)size) +
+                          " font_height=" + std::to_string(font_height) +
+                          " scale_h=" + std::to_string(scale) +
+                          " scale_em=" + std::to_string(stbtt_ScaleForMappingEmToPixels(info, 1.0f)) +
+                          " em_px=" + std::to_string(EmPixelsForSize(size, text_scale, font_height, units_per_em)) +
+                          " em_gain=" + std::to_string(EmToSpanRatio(font_height, units_per_em)) +
+                          " shadow=" + std::to_string(shadow) +
+                          " shadow_color=" + std::to_string(shadow_color));
+
     int ascent = 0, descent = 0, linegap = 0;
     stbtt_GetFontVMetrics(info, &ascent, &descent, &linegap);
     // CJK fonts often keep a much taller hhea clipping box than their
@@ -2333,7 +2349,8 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
             const auto *cell = glyph_atlas_.Lookup(
                 info, {glyphs[k], font_generation_, gs * rs,
                        (int)std::lround((double)outline * (double)rs),
-                       color, outline_color});
+                       color, outline_color,
+                       (int)std::lround((double)shadow_px * (double)rs), shadow_color});
             if (!cell) return false; // degenerate cell (legacy failure)
             if (glyph_atlas_.WasReset()) { evicted = true; break; }
             const int free_width=tex_w-2*outline-line_w[ly[k]];

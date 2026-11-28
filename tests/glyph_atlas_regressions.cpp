@@ -139,6 +139,19 @@ int main() {
     Check(atlas.Lookup(&info, {glyph_a, /*face*/0, s32, /*outline*/0, 0xffffff, 0}) == f0,
           "switching back reuses the original face cell");
 
+    // ---- shadow is part of the key and enlarges the cell ----
+    // The cell carries an extra layer plus down-right padding, so a shadowed
+    // key must not be served the flat cell (that would silently drop the
+    // shadow), and the padding must actually be reserved.
+    const artc::GlyphAtlas::Entry *flat =
+        atlas.Lookup(&info, {glyph_a, /*face*/0, s32, 2, 0xffffff, 0x000000, /*shadow*/0, 0});
+    const artc::GlyphAtlas::Entry *drop =
+        atlas.Lookup(&info, {glyph_a, /*face*/0, s32, 2, 0xffffff, 0x000000, /*shadow*/2, 0x000000});
+    Check(flat != nullptr && drop != nullptr, "both shadow settings rasterise");
+    Check(flat != drop, "a shadowed key gets its own cell");
+    Check(flat && drop && drop->w == flat->w + 2 && drop->h == flat->h + 2,
+          "the shadow reserves its offset in the cell");
+
     if (g_failures == 0) std::cout << "glyph_atlas_regressions: ok\n";
     return g_failures == 0 ? 0 : 1;
 }
