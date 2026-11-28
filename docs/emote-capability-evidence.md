@@ -47,7 +47,7 @@
   - 真实游戏（Mac 自研内核）：已观察到自动眨眼并拍到完整闭眼帧。
   - 官方对照（手机 official，读 save0001，同场景不同帧/台词，非同变量逐像素）：say_6 脸/虹膜/红晕/
     发型/领口/领结/手势视觉一致，官方可见眨眼；shi_36 官方该帧未出现，未对照；0138 未闭环。
-    手机存档备份在 `/Users/weiss/opencode/tn-saves/official-20261016-211827/`（不进仓库），
+    手机存档备份在 `<local>/opencode/tn-saves/official-20261016-211827/`（不进仓库），
     save0001 哈希前后一致。
 - **性能**：读档后 say_6+shi_36（783 层，159 层有纹理）Mac 约 11→58fps（不带快照区间；单机观察）；
   根因 `Compositor::EffectiveTransform` 线性找祖先与 `PendingTextMs` 对无文字图层算 `EffectiveRect`，

@@ -11,7 +11,7 @@
 
 | 项目 | 直接读取结果 |
 |---|---|
-| 本机样本 | `/Users/weiss/Desktop/emote-test/emotedriver.dll` |
+| 本机样本 | `<local>/Desktop/emote-test/emotedriver.dll` |
 | 长度 | **1091072 bytes** |
 | SHA-256 | **`40d2e510106fc8a79e0fd07e5c0d4839d75503089d6fc9de0f0904f0ab73bd4d`** |
 | 格式 / preferred image base | PE32 DLL，x86 little-endian，Windows GUI；`0x10000000` |
@@ -25,7 +25,7 @@
 
 | 容器 / entry | 长度（bytes） | SHA-256 |
 |---|---:|---|
-| `/Users/weiss/Desktop/TyranorNext稳定版/TyranorNext-1.42.apk` | 114704670 | `035349b12b8af648a1b8cd841ecd3b9b50f6c8ac880b33eb5fa8c538c7ea3e6d` |
+| `<local>/Desktop/TyranorNext稳定版/TyranorNext-1.42.apk` | 114704670 | `035349b12b8af648a1b8cd841ecd3b9b50f6c8ac880b33eb5fa8c538c7ea3e6d` |
 | APK entry `assets/nativeplugins/artemis.zip` | 17126424 | `02bd818b3550551c3a309355f14da9f4108a3b35eeb7c37e2fcbf382763e897d` |
 | ZIP entry `arm64-v8a/libartemis.so` | 9292144 | `cb2b58d8080b29529b27a8453f602646ab5f13ae5d4acc59b673c27c27e2d9cc` |
 
@@ -34,7 +34,7 @@
 - `r2` / `rabin2`：`/opt/homebrew/bin/`，radare2 6.1.8，darwin-arm64。
 - Xcode `llvm-objdump` / `llvm-nm` 可由 `xcrun --find` 定位；`llvm-readobj` 未找到。
 - PATH 未找到 `wine`、`wine64`、`wineserver`、`winedump` 或已检查的常见 Windows VM CLI。
-- `/Users/weiss/Applications/CrossOver` 是空目录；存在旧 CrossOver bottle 目录不等于运行时可用。
+- `<local>/Applications/CrossOver` 是空目录；存在旧 CrossOver bottle 目录不等于运行时可用。
 - 指定样本目录只有该 DLL，未取得 E2 匹配变量模型、E6 整包加密模型或 E7 拆分 PSB。
 
 本文置信度分开解释：**地址高**＝原始 DWORD/PE/RTTI 可重复读取；**名称高**＝包装入口直接转发到具有对应记录字符串的内部方法；**行为高（局部）**＝指定静态路径已核对。完整签名、全局语义、Lua 映射和动态 ABI 未证的地方仍为**未知/待验证**，不能从“名称高”外推。
@@ -298,13 +298,13 @@ Android 的已确认 Lua 方法只限定固定样本，不将其额外符号填�
 在仓库根目录运行；不复制 DLL、不加载执行 DLL，也不生成反编译输出。`pd` 是本地静态查看，不应将实现指令输出提交仓库。
 
 ```bash
-shasum -a 256 /Users/weiss/Desktop/emote-test/emotedriver.dll
-stat -f '%z bytes' /Users/weiss/Desktop/emote-test/emotedriver.dll
-rabin2 -I -E /Users/weiss/Desktop/emote-test/emotedriver.dll
-rabin2 -z /Users/weiss/Desktop/emote-test/emotedriver.dll | grep -E 'Set|Fade|Play|Skip|Step|Pass|Calc|variableMatchList|sourceIconRenameMap'
-r2 -q -e scr.color=0 -e bin.relocs.apply=true -c 'pxw 380 @ 0x1008b900; pxw 380 @ 0x1008ba88; pxw 100 @ 0x1008b898; pxw 100 @ 0x1008bc08; q' /Users/weiss/Desktop/emote-test/emotedriver.dll
-r2 -q -e scr.color=0 -e bin.relocs.apply=true -c 'pd 55 @ 0x1001eac0; pd 110 @ 0x100172c6; pd 65 @ 0x10017618; pd 210 @ 0x10019960; q' /Users/weiss/Desktop/emote-test/emotedriver.dll
-r2 -q -e scr.color=0 -e bin.relocs.apply=true -c 'pd 20 @ 0x10003c6f; pd 20 @ 0x10003d38; pd 80 @ 0x10003750; q' /Users/weiss/Desktop/emote-test/emotedriver.dll
+shasum -a 256 <local>/Desktop/emote-test/emotedriver.dll
+stat -f '%z bytes' <local>/Desktop/emote-test/emotedriver.dll
+rabin2 -I -E <local>/Desktop/emote-test/emotedriver.dll
+rabin2 -z <local>/Desktop/emote-test/emotedriver.dll | grep -E 'Set|Fade|Play|Skip|Step|Pass|Calc|variableMatchList|sourceIconRenameMap'
+r2 -q -e scr.color=0 -e bin.relocs.apply=true -c 'pxw 380 @ 0x1008b900; pxw 380 @ 0x1008ba88; pxw 100 @ 0x1008b898; pxw 100 @ 0x1008bc08; q' <local>/Desktop/emote-test/emotedriver.dll
+r2 -q -e scr.color=0 -e bin.relocs.apply=true -c 'pd 55 @ 0x1001eac0; pd 110 @ 0x100172c6; pd 65 @ 0x10017618; pd 210 @ 0x10019960; q' <local>/Desktop/emote-test/emotedriver.dll
+r2 -q -e scr.color=0 -e bin.relocs.apply=true -c 'pd 20 @ 0x10003c6f; pd 20 @ 0x10003d38; pd 80 @ 0x10003750; q' <local>/Desktop/emote-test/emotedriver.dll
 ```
 
 以下标准库脚本从 PE section 表计算 VA→文件偏移，重新读取全部 240 个源表 DWORD（CSV 120 对），检查行数、顺序、编号、偏移、哈希和四张表的边界；不依赖 r2 的自动函数识别。CSV 的行为分类/名称还需按证据地址人工复核，不能由这个字节校验器证明。
@@ -314,7 +314,7 @@ python3 - <<'PY'
 import csv, hashlib, struct
 from collections import Counter
 from pathlib import Path
-b = Path('/Users/weiss/Desktop/emote-test/emotedriver.dll').read_bytes()
+b = Path('<local>/Desktop/emote-test/emotedriver.dll').read_bytes()
 assert len(b) == 1091072
 assert hashlib.sha256(b).hexdigest() == '40d2e510106fc8a79e0fd07e5c0d4839d75503089d6fc9de0f0904f0ab73bd4d'
 pe = struct.unpack_from('<I', b, 0x3c)[0]
@@ -372,7 +372,7 @@ PY
 python3 - <<'PY'
 import hashlib, io, struct, subprocess, zipfile
 from pathlib import Path
-p = Path('/Users/weiss/Desktop/TyranorNext稳定版/TyranorNext-1.42.apk')
+p = Path('<local>/Desktop/TyranorNext稳定版/TyranorNext-1.42.apk')
 apk = p.read_bytes()
 assert len(apk) == 114704670
 assert hashlib.sha256(apk).hexdigest() == '035349b12b8af648a1b8cd841ecd3b9b50f6c8ac880b33eb5fa8c538c7ea3e6d'

@@ -14,7 +14,7 @@
 | SHA-256 | `cb2b58d8080b29529b27a8453f602646ab5f13ae5d4acc59b673c27c27e2d9cc` |
 | 外层容器链 | 见 [driver-contract](emote-driver-contract.md) §1（APK / plugin ZIP 长度与 SHA-256） |
 | SO 来源 | `TyranorNext-1.42.apk` → `assets/nativeplugins/artemis.zip!/arm64-v8a/libartemis.so`；VA 为 ELF 静态 VA |
-| DLL 样本 | `/Users/weiss/Desktop/emote-test/emotedriver.dll`，SHA-256 `40d2e510106fc8a79e0fd07e5c0d4839d75503089d6fc9de0f0904f0ab73bd4d`，基址 `0x10000000` |
+| DLL 样本 | `<local>/Desktop/emote-test/emotedriver.dll`，SHA-256 `40d2e510106fc8a79e0fd07e5c0d4839d75503089d6fc9de0f0904f0ab73bd4d`，基址 `0x10000000` |
 
 - 标注 `SO` 的 VA 只属于上述固定 SO（ELF 静态 VA），标注 `DLL` 的只属于上述
   `emotedriver.dll`（基址 `0x10000000` 的 VA）；两者不能互相混用，也不能与其他 PE 槽表地址混用。

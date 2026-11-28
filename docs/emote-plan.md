@@ -112,7 +112,7 @@
 - 读 save0001，**同场景但不同帧/台词**：say_6 的脸、虹膜、红晕、发型、领口、领结、手势视觉
   一致；官方可见眨眼。shi_36 在官方该帧未出现，**未对照**；0138 未闭环。这是人工视觉比对，
   **不是**同变量同帧的逐像素验收，不得据此关闭 E9/E10/E14。
-- 手机存档已备份到 `/Users/weiss/opencode/tn-saves/official-20261016-211827/`（不进仓库）；
+- 手机存档已备份到 `<local>/opencode/tn-saves/official-20261016-211827/`（不进仓库）；
   save0001 哈希运行前后一致，autosave / system.dat 因运行变化属预期。
 
 ### 仍缺（保留原验收要求）
@@ -178,7 +178,7 @@
 | E16 | 命中测试（`contains`/`hitTest`、shape/blank 源） | P2 | 真实游戏调用 | krkrsdl3 `EmoteHitFrame` |
 | E17 | 播放状态序列化（`serialize`/`unserialize`） | P3（按需） | 存档系统 | krkrsdl3 `EmotePlayer` |
 
-> 外部参考：`/Users/weiss/github- engine/krkrsdl3/plugins/emoteplayer`（KiriKiri Z，
+> 外部参考：`<local>/github- engine/krkrsdl3/plugins/emoteplayer`（KiriKiri Z，
 > BSD 三条款式）。只提取行为/接口事实，不复制代码。对照明细见
 > 「附录 D — krkrsdl3 对照」。E10/E15 的依据来自该实现。
 >
@@ -1022,7 +1022,7 @@ r2 -q -e bin.relocs.apply=true -c 'aaa; axt 0x1008cf20; pdf @ 0x100140d0' emoted
 
 ## 附录 D — krkrsdl3 `plugins/emoteplayer` 对照
 
-> 路径：`/Users/weiss/github- engine/krkrsdl3/plugins/emoteplayer`
+> 路径：`<local>/github- engine/krkrsdl3/plugins/emoteplayer`
 > （KiriKiri Z，BSD 三条款式许可）。仅提取行为/接口事实用于兼容规划，
 > 不复制代码。规模：`emotefile.cpp` 2831 行（PSB 解析）、`emoterunner.cpp`
 > 1251 行（求值/控制）、`emoteplayerclass.cpp` 1239 行（TJS 绑定）、

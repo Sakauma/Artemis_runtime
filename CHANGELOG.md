@@ -28,6 +28,15 @@ First version prepared for public consumption as a library.
 - The suite gained a glyph-atlas face-isolation regression (two live faces
   must never share an atlas cell).
 
+### Tooling
+
+- CI covers Linux and macOS (build + 35-test suite + install/packaging smoke +
+  building `examples/embed` against the install), a sanitizer job
+  (ASan+UBSan), a CLI exit-code check and an experimental Windows job.
+- `tools/text-calibration.sh` renders a frame at several `ARTC_TEXT_SCALE`
+  factors and reports the em size each produces.
+- `artemis-mac` debug captures are named `artemis-snap-*`/`artemis-window-*`.
+
 ### Documentation
 
 - `ENGINE-REVERSE.md`: the engine's built-in tag table (75 tags), the `font`
@@ -36,7 +45,11 @@ First version prepared for public consumption as a library.
 - `THIRD_PARTY_NOTICES.md` now covers the `stb_image` and `stb_truetype`
   copies vendored under `src/render/`.
 - In-game screenshots are explicitly excluded from the project license and
-  from release packages.
+  from release packages; the repository itself no longer carries any.
+- `docs/README.md` indexes every document by audience, `docs/releasing.md` is
+  the release checklist, `SECURITY.md` states the parser threat model, and
+  `CONTRIBUTING.md` + the PR template carry the pre-merge gates.
+- Machine-specific paths were removed from the design/evidence documents.
 
 ### Robustness
 

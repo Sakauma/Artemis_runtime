@@ -57,7 +57,7 @@ Mac 真实游戏已观察到自动眨眼并拍到完整闭眼帧（见主计划�
   完整闭眼帧（say_6：`face_eye_open`、`blinkFrameCount` 16、interval 30–180）。
 - 官方对照（手机 official，读 save0001，同场景不同帧/台词，**非同变量逐像素**）：say_6 脸/虹膜/红晕/发型/领口/
   领结/手势视觉一致，官方可见眨眼；shi_36 在官方该帧未出现，未对照；0138 未闭环。手机存档备份在
-  `/Users/weiss/opencode/tn-saves/official-20261016-211827/`（不进仓库），save0001 哈希前后一致，
+  `<local>/opencode/tn-saves/official-20261016-211827/`（不进仓库），save0001 哈希前后一致，
   autosave/system.dat 因运行变化属预期。
 - E14 Mac 读档复现：游戏目录只读 + `--save-dir` 隔离副本；标题约第 1500 帧可交互；点击
   `1684,293@1560`、`390,260@1700`、`806,497@1780`（已实测）。
@@ -72,7 +72,7 @@ E6 真实 v2 body 样本、E7 拆分样本、E8 移动端压缩格式样本、E1
 > 设计、改动文件、实施步骤、回归夹具、验收标准、风险。
 >
 > **参考实现（只取行为/接口事实，不复制代码，AGENT.md clean-room 约束）**：
-> - `art3m1s-core`（`/Users/weiss/github- engine/art3m1s-core`，Artemis 生产宿主）：
+> - `art3m1s-core`（`<local>/github- engine/art3m1s-core`，Artemis 生产宿主）：
 >   `crates/asb-interpreter/src/lua_engine.rs`（**Artemis Lua 契约**）、
 >   `crates/art3m1s-emote`（Rust 实现）、`src/runtime/emote.rs`（集成/眨眼）。
 > - `krkrsdl3`（KiriKiri Z，BSD 三条款式）：`plugins/emoteplayer`。
@@ -794,8 +794,8 @@ timeline、blend/剩余过渡恢复及限定目标的官方一致或明确无需
 
 | 来源 | 路径 | 用途 | 已知缺口（同样值得参考优先级） |
 |---|---|---|---|
-| **Artemis 生产宿主** | `/Users/weiss/github- engine/art3m1s-core` | Lua 契约（`crates/asb-interpreter/src/lua_engine.rs`）、眨眼/选择器/diff 时机（`crates/art3m1s-emote`）、native 语义注释（`render.rs`，含 `sub_10335500` 等） | `pass/step/skip` 只记录不改变采样；stencil wipe/粒子/相机层；外部纹理 PSB；非 DXT5 图集；`cc` 网格 |
-| **KiriKiri 实现** | `/Users/weiss/github- engine/krkrsdl3/plugins/emoteplayer` | 自动眨眼（较简）、选择器二值、attrcomp、sync、PSB seed/回调/v2 body、LZ4、图集裁切、网格细分 | 物理空实现；fade/blendRatio/pass/skip 为 TODO；插值无 easing；仅 RL/none + RGBA8 |
+| **Artemis 生产宿主** | `<local>/github- engine/art3m1s-core` | Lua 契约（`crates/asb-interpreter/src/lua_engine.rs`）、眨眼/选择器/diff 时机（`crates/art3m1s-emote`）、native 语义注释（`render.rs`，含 `sub_10335500` 等） | `pass/step/skip` 只记录不改变采样；stencil wipe/粒子/相机层；外部纹理 PSB；非 DXT5 图集；`cc` 网格 |
+| **KiriKiri 实现** | `<local>/github- engine/krkrsdl3/plugins/emoteplayer` | 自动眨眼（较简）、选择器二值、attrcomp、sync、PSB seed/回调/v2 body、LZ4、图集裁切、网格细分 | 物理空实现；fade/blendRatio/pass/skip 为 TODO；插值无 easing；仅 RL/none + RGBA8 |
 | **Eluna**（实验后端） | `art3m1s-core/crates/eluna`（外部 `xmoezzz/eluna`，MPL-2.0） | 第三方 PSB/渲染原语交叉验证 | 实验性 |
 | **官方驱动** | `~/Desktop/emote-test/emotedriver.dll` | 18 项 native 方法契约（主计划附录 A/B/C） | x86 D3D9 闭源，仅本地分析 |
 | **实测游戏脚本** | 甜蜜女友3 `system/image/emote.lua`（root.pfs 内，本机提取审阅） | WP0 单位/签名/方法面；眨眼/选择器等引用需求 | 资产不提交仓库 |
