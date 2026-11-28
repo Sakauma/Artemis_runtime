@@ -193,6 +193,10 @@ com.ies_net.artemis.debug.DebugBridge.nativeInstall(
 | `ARTC_LAYER_TRACE=1` | 打印 `lyc`/`lyprop`/字体/文本排版事件的详细轨迹 |
 | `ARTC_FRAME_TRACE=1` | 打印慢帧（≥40ms）、慢解码与解码批次耗时 |
 
+字号标定可以用现成脚本：`tools/text-calibration.sh <data-dir> <save.dat> [frame] [scale...]`
+会按多个 `ARTC_TEXT_SCALE` 渲染同一帧、打印各自实际 em 像素，并在有 Pillow 时生成
+contact sheet，便于和原版逐句比对。
+
 ## 发布
 
 版本历史见 [CHANGELOG.md](CHANGELOG.md)。用 CPack 生成带版本号的发布物：
