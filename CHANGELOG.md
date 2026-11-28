@@ -11,7 +11,7 @@ First version prepared for public consumption as a library.
 ### Library surface
 
 - `artemis::core` is installable and consumable via
-  `find_package(artemis_compat 0.1 REQUIRED)`; engine headers and the vendored
+  `find_package(artemis_runtime 0.1 REQUIRED)`; engine headers and the vendored
   Lua headers ship with it.
 - `examples/embed/` is a minimal, buildable host showing the
   open/start/draw lifecycle.
@@ -73,4 +73,4 @@ First version prepared for public consumption as a library.
 - Mouse wheel / trackpad scrolling is delivered to the engine (backlog).
 - `[caption]` and `[mouse]` tags are implemented.
 
-[0.1.0]: https://example.invalid/artemis-compat/releases/tag/v0.1.0
+[0.1.0]: https://github.com/Sakauma/Artemis_runtime/releases/tag/v0.1.0

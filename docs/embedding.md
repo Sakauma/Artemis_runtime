@@ -1,4 +1,4 @@
-# Embedding artemis-compat
+# Embedding artemis-runtime
 
 The repository builds both the official-shell Android `libartemis.so` and a
 portable static core. An embedded host owns its window, GL context, frame loop,
@@ -12,7 +12,7 @@ branch during configuration. An optional source path in the parent project is
 useful when editing the engine and host together.
 
 ```cmake
-add_subdirectory(third_party/artemis-compat)
+add_subdirectory(third_party/artemis-runtime)
 target_link_libraries(my_runtime PRIVATE artemis::core)
 ```
 

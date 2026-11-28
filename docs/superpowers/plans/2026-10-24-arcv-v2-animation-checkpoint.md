@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- Work in `artemis-compat-checkpoint-v2`, based on upstream `origin/main@31099b5`; do not rewrite existing ARCV commits.
+- Work in `artemis-runtime-checkpoint-v2`, based on upstream `origin/main@31099b5`; do not rewrite existing ARCV commits.
 - Keep ARCV version `2` and the four existing sections. Old engines must reject unknown animation commands rather than silently dropping them.
 - Do not add game names, game-specific IDs, commercial assets, or commercial fixtures to Git.
 - Keep video, E-mote, mesh, pixel-only, custom affine, runtime masks, and an in-progress tween set explicitly unsupported.
@@ -318,7 +318,7 @@ git commit -m "feat(save): checkpoint animated scenes"
 
 ```bash
 git -C NextScene-artemis-embed/cpp/artemis/upstream fetch origin fix/checkpoint-runtime-v2
-TASK3_COMMIT="$(git -C artemis-compat-checkpoint-v2 rev-parse HEAD)"
+TASK3_COMMIT="$(git -C artemis-runtime-checkpoint-v2 rev-parse HEAD)"
 git -C NextScene-artemis-embed/cpp/artemis/upstream checkout "$TASK3_COMMIT"
 git -C NextScene-artemis-embed add cpp/artemis/upstream
 git -C NextScene-artemis-embed commit -m "chore(artemis): pin animation checkpoints"

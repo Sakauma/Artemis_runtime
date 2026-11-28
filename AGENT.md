@@ -1,4 +1,4 @@
-# AGENT.md — artemis-compat 仓库工作规范
+# AGENT.md — artemis-runtime 仓库工作规范
 
 > 面向在此仓库工作的 AI 代理与人类贡献者。规范源于第一梯队优化
 > （docs/optimization-tier1.md，已全部落地）与项目既有传统。

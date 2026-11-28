@@ -1,6 +1,6 @@
 # Android纯修复PR审阅顺序（2026-10-19）
 
-根据维护者[拆分要求](https://github.com/Weiss-UltimateSavior/artemis-compat/pull/11#issuecomment-6230862902)，PR #11只保留修复。基准更新为上游 `31099b581a2f2355d0a32ac2d840a3a387dec62e`，共7条代码修复与1条截图/审阅文档提交。
+根据维护者[拆分要求](https://github.com/Weiss-UltimateSavior/artemis-runtime/pull/11#issuecomment-6230862902)，PR #11只保留修复。基准更新为上游 `31099b581a2f2355d0a32ac2d840a3a387dec62e`，共7条代码修复与1条截图/审阅文档提交。
 
 |顺序|提交|修复|旧系列来源|
 |---|---|---|---|

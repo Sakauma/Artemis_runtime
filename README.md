@@ -1,4 +1,12 @@
-# artemis-compat — Artemis 兼容引擎
+# artemis-runtime — Artemis 兼容引擎
+
+[![license](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![version](https://img.shields.io/badge/version-0.1.0-informational.svg)](CHANGELOG.md)
+[![platforms](https://img.shields.io/badge/platforms-Android%20%7C%20macOS%20%7C%20Linux-9cf.svg)](#平台支持)
+[![ci](https://github.com/Sakauma/Artemis_runtime/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Sakauma/Artemis_runtime/actions/workflows/ci.yml)
+
+> 仓库：<https://github.com/Sakauma/Artemis_runtime>（CI badge 需要仓库公开才能匿名显示）
+
 
 自研、可自行编译的 Artemis Engine 兼容运行时：产出安卓 `libartemis.so`，
 保留原有 JNI 导出和 NativeActivity 入口。Tyranor-Next 及原始 Android 壳的
@@ -108,7 +116,7 @@ cmake --build build-android -j8
 资产；宿主只负责窗口、输入与 GL 上下文。最小接入：
 
 ```cmake
-add_subdirectory(third_party/artemis-compat)
+add_subdirectory(third_party/artemis-runtime)
 target_link_libraries(your_host PRIVATE artemis::core)
 ```
 
@@ -138,7 +146,7 @@ ctx.compositor().Draw();
 
 `examples/embed/` 是一个可编译运行的完整例子（`cmake -S examples/embed -B build
 -DCMAKE_PREFIX_PATH=<安装前缀>`）。公开头文件随 `cmake --install` 安装到
-`include/artemis-compat/`；完整的宿主契约
+`include/artemis-runtime/`；完整的宿主契约
 （Android JNI 导出、NativeActivity 入口、生命周期要求）见
 [嵌入指南](docs/embedding.md)。
 
@@ -210,7 +218,7 @@ cpack --config build-release/CPackConfig.cmake          # 二进制包
 cd build-release && cpack --config CPackSourceConfig.cmake   # 源码包
 ```
 
-产物形如 `artemis-compat-0.1.0-<系统>-<架构>.tar.gz` 与 `artemis-compat-0.1.0.tar.gz`。
+产物形如 `artemis-runtime-0.1.0-<系统>-<架构>.tar.gz` 与 `artemis-runtime-0.1.0.tar.gz`。
 源码包自包含：解到空目录后 `cmake -B build && cmake --build build && ctest` 可直接通过。
 发布包只含源码/头文件/库/命令行工具，不含任何游戏资产。
 
@@ -239,7 +247,7 @@ cd build-release && cpack --config CPackSourceConfig.cmake   # 源码包
 
 部分引擎行为修补与新增模块（音频分块流/声道、图层变换与补间、表达式求值、文本
 /ruby、存档、视频、GLSL、E-mote 基础）吸收自 [NextScene](https://github.com/reAAAq/KrKr2-Next)
-对 artemis-compat 的 vendor 修补（其 `cpp/artemis/upstream/UPSTREAM.md`）。
+对 artemis-runtime 的 vendor 修补（其 `cpp/artemis/upstream/UPSTREAM.md`）。
 
 GPL 不涵盖第三方组件——各组件按其自身许可分发（见 `THIRD_PARTY_NOTICES.md`）。
 不含任何游戏资产、官方二进制或按标题的密钥。

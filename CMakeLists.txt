@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(artemis_compat VERSION 0.1.0 LANGUAGES C CXX)
+project(artemis_runtime VERSION 0.1.0 LANGUAGES C CXX)
 
 # Needed early: the INSTALL_INTERFACE include paths below are expressed with
 # these variables, and they must be defined before the targets are created.
@@ -34,7 +34,7 @@ add_library(lua51 STATIC ${LUA_SOURCES})
 set_target_properties(lua51 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(lua51 PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/lua-5.1.5/src>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/artemis-compat/third_party/lua-5.1.5/src>)
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/artemis-runtime/third_party/lua-5.1.5/src>)
 if(UNIX)
     target_compile_definitions(lua51 PRIVATE LUA_USE_POSIX)
 endif()
@@ -50,7 +50,7 @@ find_package(ZLIB REQUIRED)
 add_library(artemis_deps INTERFACE)
 target_include_directories(artemis_deps INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/artemis-compat>)
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/artemis-runtime>)
 target_link_libraries(artemis_deps INTERFACE lua51 ZLIB::ZLIB)
 
 # Movie playback uses FFmpeg when the host provides it; the video decoder
@@ -161,7 +161,7 @@ endif()
 # The installed target keeps the short name consumers use: artemis::core.
 set_target_properties(artemis_core PROPERTIES EXPORT_NAME core)
 install(TARGETS artemis_core lua51 artemis_deps artemis_platform
-        EXPORT artemis_compatTargets
+        EXPORT artemis_runtimeTargets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -175,24 +175,24 @@ if(TARGET artemis-mac)
     install(TARGETS artemis-mac RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/src/
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/artemis-compat
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/artemis-runtime
         FILES_MATCHING PATTERN "*.h")
 # The vendored Lua headers ship too: embedders that drive scripts directly
 # need lua.h next to the engine headers.
 install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/third_party/lua-5.1.5/src/
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/artemis-compat/third_party/lua-5.1.5/src
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/artemis-runtime/third_party/lua-5.1.5/src
         FILES_MATCHING PATTERN "*.h")
 
 # ---- release packaging (standalone builds only) ----
 # CPack is enabled only when this project is the top-level one, so embedding it
 # with add_subdirectory() does not inject packaging targets into the consumer.
 if(_artc_standalone)
-    set(CPACK_PACKAGE_NAME "artemis-compat")
-    set(CPACK_PACKAGE_VENDOR "artemis-compat")
+    set(CPACK_PACKAGE_NAME "artemis-runtime")
+    set(CPACK_PACKAGE_VENDOR "artemis-runtime")
     set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
         "Artemis Engine compatible runtime (library + Android JNI + macOS host)")
     set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
-    set(CPACK_PACKAGE_CONTACT "artemis-compat developers")
+    set(CPACK_PACKAGE_CONTACT "artemis-runtime developers")
     set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
     set(CPACK_RESOURCE_FILE_README "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
     set(CPACK_GENERATOR "TGZ")
@@ -208,20 +208,20 @@ if(_artc_standalone)
     include(CPack)
 endif()
 
-# ---- find_package (artemis_compat) support ----
+# ---- find_package (artemis_runtime) support ----
 include(CMakePackageConfigHelpers)
-install(EXPORT artemis_compatTargets
+install(EXPORT artemis_runtimeTargets
         NAMESPACE artemis::
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/artemis_compat)
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/artemis_runtime)
 configure_package_config_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/artemis_compatConfig.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/artemis_compatConfig.cmake
-    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/artemis_compat)
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/artemis_runtimeConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/artemis_runtimeConfig.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/artemis_runtime)
 write_basic_package_version_file(
-    ${CMAKE_CURRENT_BINARY_DIR}/artemis_compatConfigVersion.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/artemis_runtimeConfigVersion.cmake
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion)
 install(FILES
-        ${CMAKE_CURRENT_BINARY_DIR}/artemis_compatConfig.cmake
-        ${CMAKE_CURRENT_BINARY_DIR}/artemis_compatConfigVersion.cmake
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/artemis_compat)
+        ${CMAKE_CURRENT_BINARY_DIR}/artemis_runtimeConfig.cmake
+        ${CMAKE_CURRENT_BINARY_DIR}/artemis_runtimeConfigVersion.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/artemis_runtime)

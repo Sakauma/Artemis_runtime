@@ -4,7 +4,7 @@
 
 ## 1. 版本与记录
 
-- 版本号唯一来源：`CMakeLists.txt` 的 `project(artemis_compat VERSION x.y.z ...)`
+- 版本号唯一来源：`CMakeLists.txt` 的 `project(artemis_runtime VERSION x.y.z ...)`
   （`ARTC_VERSION`、`artemis --version`、CPack 包名、`find_package` 的版本匹配都取自它）。
 - 在 `CHANGELOG.md` 顶部新增该版本小节（Keep a Changelog 风格）。
 - 有意的行为变更（渲染/脚本语义）要写清"改前 vs 改后"。
@@ -35,7 +35,7 @@ cd build-rel && cpack && cpack --config CPackSourceConfig.cmake
 
 ```bash
 # e) 源码包必须自包含：解到空目录后能独立构建并跑测试
-tar xzf artemis-compat-<ver>.tar.gz -C /tmp/srcpkg && cd /tmp/srcpkg/artemis-compat-<ver>
+tar xzf artemis-runtime-<ver>.tar.gz -C /tmp/srcpkg && cd /tmp/srcpkg/artemis-runtime-<ver>
 cmake -S . -B build && cmake --build build -j8 && ctest --test-dir build
 ```
 
@@ -61,7 +61,7 @@ tools/linux-verify.sh            # 或 tools/linux-verify.sh <build-root>
 ## 3. 发布
 
 ```bash
-git tag -a v<ver> -m "artemis-compat <ver>"
+git tag -a v<ver> -m "artemis-runtime <ver>"
 git push origin v<ver>
 ```
 

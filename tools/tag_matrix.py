@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tag_matrix.py — tag coverage census for artemis-compat.
+"""tag_matrix.py — tag coverage census for artemis-runtime.
 
 Scans the engine's tag dispatch surface and prints a markdown matrix. Optionally
 diffs it against a reference tag list (e.g. a sibling clean-room engine's tag
@@ -63,7 +63,7 @@ def main():
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
 
-    print("# artemis-compat tag coverage\n")
+    print("# artemis-runtime tag coverage\n")
     print(f"Engine dispatch tags: **{len(ours)}**\n")
     for i in range(0, len(ours), 6):
         print("`" + "` `".join(ours[i:i + 6]) + "`")

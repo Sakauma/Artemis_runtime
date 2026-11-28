@@ -59,7 +59,7 @@ int main(int argc, char **argv) {
     // builds and release tarballs get it from the project version).
     if (argc == 2 &&
         (std::strcmp(argv[1], "--version") == 0 || std::strcmp(argv[1], "-v") == 0)) {
-        std::printf("artemis-compat %s\n", ARTC_VERSION);
+        std::printf("artemis-runtime %s\n", ARTC_VERSION);
         return 0;
     }
     if (argc < 3) return Usage();
