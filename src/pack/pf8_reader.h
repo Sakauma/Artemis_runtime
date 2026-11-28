@@ -89,9 +89,7 @@ private:
     // normalized entry name → index of the FIRST matching record (the
     // original engine's first-record-wins lookup), built once at Open.
     std::unordered_map<std::string, size_t> index_;
-#if !defined(_WIN32)
     int fd_ = -1;
-#endif
 };
 
 } // namespace artc

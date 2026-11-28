@@ -3,7 +3,6 @@
 // Behavior spec (from engine behavior analysis):
 //   * level 0/1 -> INFO, 2 -> WARN, 3 -> ERROR; levels > 3 are dropped
 //   * Android: __android_log_print(prio, "Artemis", "%s", msg)
-//   * OHOS:    OH_LOG_Print(LOG_APP, prio, domain, "Artemis", "%s", msg)
 //   * host:    stderr with a level prefix
 // Level filter: messages below kMinLevel are dropped (keeps the tag flood
 // of framework initialization out of logcat by default).

@@ -129,11 +129,7 @@ bool LuaEngine::TagVarRaw(lua_State *L) {
             // timestamp or the literal string "date". Use local wall time
             // independently of the pausable monotonic animation clock.
             const std::time_t now=std::time(nullptr);std::tm date{};
-#if defined(_WIN32)
-            const bool valid=localtime_s(&date,&now)==0;
-#else
             const bool valid=localtime_r(&now,&date)!=nullptr;
-#endif
             if(valid) {
                 const std::string prefix=std::string(name)+".";
                 for(const auto& field:std::vector<std::pair<std::string,int>>{

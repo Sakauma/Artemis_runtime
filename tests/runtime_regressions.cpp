@@ -137,7 +137,7 @@ static void EmoteProxyLifetimeRegression(artc::PackManager& packs, const artc::I
 int main(int argc, char** argv) {
 #if defined(ARTC_HAS_GLES)
     // The E-mote Lua block renders through SetPixels, which uploads through
-    // real GL; OHOS builds the compositor with GLES unconditionally, so give
+    // real GL; Android builds the compositor with GLES unconditionally, so give
     // the binary a pbuffer context before any engine sees a compositor.
     EGLDisplay display=eglGetDisplay(EGL_DEFAULT_DISPLAY);
     Check(eglInitialize(display,nullptr,nullptr),"initialize EGL");

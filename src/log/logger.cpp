@@ -5,19 +5,12 @@
 
 #if defined(__ANDROID__)
 #include <android/log.h>
-#elif defined(__OHOS__)
-#include <hilog/log.h>
 #endif
 
 namespace artc {
 
 namespace {
 const char *kTag = "Artemis";
-#if defined(__OHOS__)
-// Distinct hilog domain from the krkr2 core (0x0206) so the two engines can
-// be filtered apart: `hilog | grep Artemis`.
-constexpr unsigned int kOhosLogDomain = 0x0207;
-#endif
 [[maybe_unused]] const char *LevelName(int level) {
     switch (level) {
     case kLogDebug: return "DEBUG";
@@ -44,12 +37,6 @@ void Log(int level, const std::string &msg) {
              : (level == kLogWarn) ? ANDROID_LOG_WARN
                                    : ANDROID_LOG_ERROR;
     __android_log_print(prio, kTag, "%s", msg.c_str());
-#elif defined(__OHOS__)
-    // `::LogLevel` is hilog's enum; artc::LogLevel shadows it in this scope.
-    ::LogLevel prio = (level <= kLogInfo) ? LOG_INFO
-                    : (level == kLogWarn) ? LOG_WARN
-                                          : LOG_ERROR;
-    OH_LOG_Print(LOG_APP, prio, kOhosLogDomain, kTag, "%{public}s", msg.c_str());
 #else
     std::fprintf(stderr, "[%s] [%s] %s\n", kTag, LevelName(level), msg.c_str());
 #endif

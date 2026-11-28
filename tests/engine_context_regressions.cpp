@@ -109,7 +109,7 @@ int main() {
     ctx.Shutdown();
     Check(!ctx.Opened() && !ctx.Started(), "shutdown is idempotent");
     Check(artc::EngineContext::Current() == nullptr, "shutdown removes registry entry");
-    Check(ctx.Open(b.string(), "ohos", {}, saves.string()), "reopen another game");
+    Check(ctx.Open(b.string(), "ios", {}, saves.string()), "reopen another game");
     Check(ctx.stageW() == 1280 && ctx.stageH() == 720, "new game does not inherit old ini");
     Check(ctx.Start(false) && ctx.BootFramework(), "boot with explicit save directory");
     Check(ctx.lua().SaveDir() == saves.string(), "Lua receives explicit save directory");

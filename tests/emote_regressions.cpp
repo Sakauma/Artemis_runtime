@@ -1826,7 +1826,7 @@ static void AtlasCacheTests() {
 }
 int main(int argc,char** argv) {
 #if defined(ARTC_HAS_GLES)
-    // SetPixels uploads through real GL; OHOS builds the compositor with GLES
+    // SetPixels uploads through real GL; Android builds the compositor with GLES
     // unconditionally, so give the binary a pbuffer context (as the desktop
     // ANGLE compositor suite does) before anything renders.
     EGLDisplay display=eglGetDisplay(EGL_DEFAULT_DISPLAY);

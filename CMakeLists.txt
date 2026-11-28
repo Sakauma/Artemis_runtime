@@ -41,7 +41,7 @@ endif()
 # NDK r28 defaults to _FORTIFY_SOURCE=3, which false-positives inside Lua 5.1's
 # GC sweep (strchr FORTIFY abort in luaC_step during luaL_openlibs). Lua 5.1
 # predates FORTIFY hardening; disable it for this vendored build on Android.
-if(ANDROID OR OHOS)
+if(ANDROID)
     target_compile_options(lua51 PRIVATE -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0)
 endif()
 
@@ -87,10 +87,7 @@ file(GLOB_RECURSE ARTC_CORE_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/util/*.cpp)
 # Compile exactly one Audio::Impl. Other backends remain available to hosts.
-if(_artc_audio STREQUAL "OHAUDIO")
-    list(REMOVE_ITEM ARTC_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/audio/audio.cpp")
-    list(APPEND ARTC_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/ohos/audio_ohos.cpp")
-elseif(_artc_audio STREQUAL "APPLE")
+if(_artc_audio STREQUAL "APPLE")
     enable_language(OBJCXX)
     list(REMOVE_ITEM ARTC_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/audio/audio.cpp")
     list(APPEND ARTC_CORE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/apple/audio_apple.mm")

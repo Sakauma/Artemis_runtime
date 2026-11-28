@@ -17,10 +17,8 @@
 #include <iostream>
 #include <string>
 #include <vector>
-#if !defined(_WIN32)
 #include <fcntl.h>
 #include <unistd.h>
-#endif
 
 namespace {
 
@@ -210,11 +208,6 @@ void TestPackChainGap() {
 }
 
 void TestDescriptorProvider() {
-#if defined(_WIN32)
-    // The descriptor provider is used by SAF hosts; Windows keeps the path
-    // based reader and is covered by the ordinary chain test above.
-    return;
-#else
     const std::string path = WriteTemp(BuildPack('8', {{"provider.txt", {'P'}}}),
                                        "artc_provider_root.pfs");
     artc::PackManager::FileProvider provider;
@@ -227,7 +220,6 @@ void TestDescriptorProvider() {
     Check(packs.Read("provider.txt", out) && out == std::vector<uint8_t>({'P'}),
           "read packed entry through retained descriptor");
     std::filesystem::remove(path);
-#endif
 }
 
 } // namespace

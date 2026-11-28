@@ -110,12 +110,11 @@ background/resume acceptance must be reported separately from fake-EGL tests.
 ## Backend selection
 
 `ARTC_GRAPHICS_BACKEND` accepts AUTO, HEADLESS, GLES or DESKTOP_GL.
-`ARTC_AUDIO_BACKEND` accepts AUTO, OPENSL, OHAUDIO, APPLE or NULL.
+`ARTC_AUDIO_BACKEND` accepts AUTO, OPENSL, APPLE or NULL.
 
 | Platform | AUTO graphics | AUTO audio |
 | --- | --- | --- |
 | Android | GLES | OpenSL ES |
-| OpenHarmony | GLES | OHAudio | *(inherited from upstream, not a supported target of this project)* |
 | iOS | GLES | APPLE (AudioUnit RemoteIO) |
 | Desktop core | Headless | Null |
 
@@ -160,7 +159,7 @@ Platforms with a built-in backend ignore the factory unless it is set.
 If the parent already owns EGL/GLES (for example ANGLE), set `ARTC_GLES_TARGET`
 to an existing interface target that supplies both matching headers and libraries.
 Do not mix the host's ANGLE context with system EGL/GLES entry points.
-Otherwise Android/OHOS use system EGL/GLES, and other GLES builds find
+Otherwise Android uses system EGL/GLES, and other GLES builds find
 `unofficial-angle` plus EGL/GLES headers through CMake's search paths.
 
 `ARTC_ENABLE_FFMPEG` retains upstream's optional decoder behavior. Supply
@@ -211,8 +210,8 @@ python3 tools/check_android_exports.py build-android/libartemis.so \
 cmake --install build-android --prefix build-android/install
 ```
 
-Also configure `tests/embedded_consumer` with the Android/OHOS toolchain to verify
-final linking without the JNI host. For shell-only OHOS regressions explicitly
+Also configure `tests/embedded_consumer` with the Android toolchain to verify
+final linking without the JNI host. For shell-only GLES regressions explicitly
 select HEADLESS graphics; this configuration must not be shipped in the app.
 A device may disallow unsigned shell executables; report that restriction and
 validate with a signed application instead.

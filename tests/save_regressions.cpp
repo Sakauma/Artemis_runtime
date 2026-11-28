@@ -17,12 +17,10 @@
 #include <string>
 #include <vector>
 
-#if !defined(_WIN32)
 #include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#endif
 
 namespace fs = std::filesystem;
 
@@ -86,7 +84,6 @@ int main() {
     {
         std::vector<uint8_t> old_bytes{'O', 'L', 'D'};
         Check(artc::WriteSaveFile(target, old_bytes), "seed old save");
-#if !defined(_WIN32)
         const pid_t pid = fork();
         Check(pid >= 0, "fork");
         if (pid == 0) {
@@ -107,12 +104,10 @@ int main() {
         std::vector<uint8_t> back;
         Check(artc::ReadSaveFile(target, back) && back == old_bytes,
               "old save intact after failed write");
-#endif
     }
 
     // 4) read-only directory: explicit failure, old save intact
     {
-#if !defined(_WIN32)
         if (::geteuid() != 0) {   // root bypasses the permission check
             std::vector<uint8_t> old_bytes{'O', 'L', 'D'};
             Check(artc::WriteSaveFile(target, old_bytes), "seed before chmod");
@@ -124,7 +119,6 @@ int main() {
             Check(artc::ReadSaveFile(target, back) && back == old_bytes,
                   "old save intact after permission failure");
         }
-#endif
     }
 
     // 5) variable bank codec (with and without the ARCV checkpoint header)

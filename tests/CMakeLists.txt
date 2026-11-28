@@ -186,7 +186,7 @@ if(ARTC_DEFINES AND "ARTC_HAS_FFMPEG=1" IN_LIST ARTC_DEFINES)
     endif()
 endif()
 
-# GLES compositor regressions need a real context (desktop ANGLE, or the OHOS
+# GLES compositor regressions need a real context (desktop ANGLE, or an Android
 # system EGL/GLES). Off by default.
 option(ARTC_TEST_GLES "Run compositor regressions using desktop ANGLE" OFF)
 if(ARTC_TEST_GLES)

@@ -1334,7 +1334,7 @@ void Compositor::CaptureFrame() {
 bool Compositor::BeginTransition(double now_ms, int time_ms, const std::vector<uint8_t> &rule,
                                  int rule_w, int rule_h, int vague) {
     // Window back buffers are undefined after eglSwapBuffers. The retained
-    // scene remains valid on Android, OHOS and pbuffer hosts alike.
+    // scene remains valid on Android and pbuffer hosts alike.
     CaptureFrame();
     if (!gl_ready_ || time_ms <= 0 || !trans_have_frame_) return false;
     if (trans_rule_tex_) { glDeleteTextures(1, &trans_rule_tex_); trans_rule_tex_ = 0; }

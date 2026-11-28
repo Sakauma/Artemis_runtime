@@ -29,11 +29,7 @@ bool RepairCompatibilitySaveDates(lua_State* L,VariableBank& bank,const std::str
                 char magic[4]{};std::ifstream file(path,std::ios::binary);file.read(magic,4);
                 struct stat st{};std::tm date{};
                 if(file.gcount()==4 && !std::memcmp(magic,"ARCV",4) && stat(path.c_str(),&st)==0) {
-#if defined(_WIN32)
-                    const bool valid=localtime_s(&date,&st.st_mtime)==0;
-#else
                     const bool valid=localtime_r(&st.st_mtime,&date)!=nullptr;
-#endif
                     if(valid) {
                         lua_newtable(L);const int fields[]={date.tm_year+1900,date.tm_mon+1,date.tm_mday,date.tm_hour,date.tm_min,date.tm_sec};
                         for(int i=0;i<6;++i){lua_pushinteger(L,fields[i]);lua_rawseti(L,-2,i+1);}

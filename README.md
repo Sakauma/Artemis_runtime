@@ -53,12 +53,12 @@
 
 **刻意不做的目标**
 
-- **Windows**：这些游戏本来就是 Windows 原生程序，运行时没有移植过去的理由。源码里的
-  `_WIN32` 分支只是让引擎代码本身保持可移植，不提供 Windows 宿主。
-- **OpenHarmony**：后端分支继承自上游 `artemis-compat`，仍在源码里但未验证、不在支持范围内；
-  需要时可自行用 `ARTC_AUDIO_BACKEND=OHAUDIO` 构建。
+- **Windows**：这些游戏本来就是 Windows 原生程序，运行时没有移植过去的理由；`_WIN32`
+  条件编译分支也已删除，代码只针对 POSIX 目标。
+- **OpenHarmony**：支持代码已移除（`OHAudio` 后端、`__OHOS__` 分支与 `OHAUDIO` 构建选项）。
+  真要用请从上游 `artemis-compat` 取回对应分支。
 
-音频后端由 `ARTC_AUDIO_BACKEND` 选择（`AUTO/OPENSL/OHAUDIO/APPLE/NULL`）。没有内建
+音频后端由 `ARTC_AUDIO_BACKEND` 选择（`AUTO/OPENSL/APPLE/NULL`）。没有内建
 后端的平台（如 Linux 桌面）可以继承 `artc::Audio`（vorbis 解码与按键位于基类，只需
 实现 `Play/Stop/SetVolume` 等虚函数），并在 `Open()` 之前：
 

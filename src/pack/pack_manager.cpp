@@ -4,9 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <algorithm>
-#if !defined(_WIN32)
 #include <unistd.h>
-#endif
 
 namespace artc {
 namespace {
@@ -85,9 +83,7 @@ bool PackManager::Exists(const std::string &name) const {
     if (provider_.openRead) {
         const int fd = provider_.openRead(path);
         if (fd < 0) return false;
-#if !defined(_WIN32)
         ::close(fd);
-#endif
         return true;
     }
     return !path.empty() && std::filesystem::is_regular_file(path,error);

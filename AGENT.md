@@ -70,7 +70,7 @@ jni / host（宿主壳）
 
 ## 4. 渲染与 GL 资源
 
-- **条件编译**：`ARTC_HAS_GLES`（Android/OHOS/mac 宿主开，CLI/tests 默认关）。
+- **条件编译**：`ARTC_HAS_GLES`（Android/mac 宿主开，CLI/tests 默认关）。
   无 GL 构建走 compositor.cpp 尾部桩实现；**桩与 GL 实现的签名必须同步修改**。
 - **stb 实现归属唯一**：`STB_TRUETYPE_IMPLEMENTATION` 在 `glyph_atlas.cpp`
   （无条件编译，缓存单元 GL-free、可无上下文回归测试）；`STB_IMAGE_IMPLEMENTATION`
@@ -328,7 +328,8 @@ rg 'make_unique<PackManager>|make_unique<LuaEngine>' src  # 只应命中 core/en
 - 新宿主配置采用可选参数，现有调用保持默认行为。独立存档目录、外部帧驱动、
   异步 UI 和场景恢复分别验证，不在构建重构里改变官方 Android 宿主策略。
 - 验证至少包括：宿主回归、真实 GL、嵌入消费者最终链接、Android 官方 `.so`
-  构建及必要动态导出；涉及 OHOS 后端时增加 SDK20 编译及可用真机测试。
+  构建及必要动态导出。支持的平台只有 Android / macOS / Linux；Windows 与
+  OpenHarmony 的代码路径已移除，不要再往回购里加回去。
   `nm` 的符号检查不等于 JNI 行为兼容，Tyranor-Next 和原始壳的 Android
   设备验证单独记录；已有兼容缺口见 `docs/embedding.md`。
 - 缺 SDK/设备时交付可复现命令和明确未验证项，不得把桩测试或另一平台成功当作通过。

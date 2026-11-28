@@ -5,33 +5,27 @@
 
 #include <cstdio>
 #include <cstring>
-#if !defined(_WIN32)
 #include <fcntl.h>
 #include <unistd.h>
-#endif
 
 namespace artc {
 
 Pf8Reader::~Pf8Reader() { Close(); }
 
 void Pf8Reader::Close() {
-#if !defined(_WIN32)
     if (fd_ >= 0) {
         ::close(fd_);
         fd_ = -1;
     }
-#endif
     entries_.clear();
     index_.clear();
 }
 
-// Positional read off the retained pack handle. POSIX keeps one fd for the
-// reader lifetime and uses pread (explicit offsets → safe for concurrent
-// reads, no per-call fopen); Windows falls back to the legacy open-seek-
-// read-close path.
+// Positional read off the retained pack handle: one fd for the reader
+// lifetime, pread with explicit offsets (safe for concurrent reads, no
+// per-call fopen). All supported targets are POSIX.
 bool Pf8Reader::ReadAt(uint64_t offset, void *buf, size_t len) const {
     if (len == 0) return true;
-#if !defined(_WIN32)
     if (fd_ < 0) return false;
     auto *p = static_cast<uint8_t *>(buf);
     size_t done = 0;
@@ -42,29 +36,12 @@ bool Pf8Reader::ReadAt(uint64_t offset, void *buf, size_t len) const {
         done += static_cast<size_t>(n);
     }
     return true;
-#else
-    FILE *fp = std::fopen(path_.c_str(), "rb");
-    if (!fp) return false;
-    if (std::fseek(fp, static_cast<long>(offset), SEEK_SET) != 0) {
-        std::fclose(fp);
-        return false;
-    }
-    const size_t got = std::fread(buf, 1, len, fp);
-    std::fclose(fp);
-    return got == len;
-#endif
 }
 
 bool Pf8Reader::Open(const std::string &path, const std::vector<uint8_t> &key) {
-#if defined(_WIN32)
-    // The Windows implementation reads through the path on each operation.
-    return OpenFd(path, -1, key);
-#else
-    int fd = -1;
-    fd = ::open(path.c_str(), O_RDONLY);
+    const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
     return OpenFd(path, fd, key);
-#endif
 }
 
 bool Pf8Reader::OpenFd(const std::string &path, int fd,
@@ -74,11 +51,7 @@ bool Pf8Reader::OpenFd(const std::string &path, int fd,
     key_ = key;
     encrypted_ = true;
 
-#if !defined(_WIN32)
     fd_ = fd;
-#else
-    (void)fd;
-#endif
 
     uint8_t header[11];
     if (!ReadAt(0, header, sizeof(header)) ||

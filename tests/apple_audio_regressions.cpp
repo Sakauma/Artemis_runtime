@@ -5,7 +5,7 @@
 // Fixtures are synthesized sine streams (no game assets); assertions use only
 // the engine's queryable state (PlayStream/IsPlaying/PlaybackMs/Stop), never
 // acoustics, and mirror the OHAudio semantics documented in
-// src/platform/ohos/audio_ohos.cpp:
+// src/platform/apple/audio_apple.mm:
 //   - IsPlaying turns false when the rendered clock passes the submitted
 //     frames (data exhausted; looping aside),
 //   - PlaybackMs is a real presentation clock (-1 only without one),

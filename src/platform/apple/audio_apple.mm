@@ -1,7 +1,7 @@
 // audio_apple.mm — Apple (iOS / macOS) AudioUnit backend for the Artemis
 // compat engine.
 //
-// Structure mirrors the OHAudio backend (src/platform/ohos/audio_ohos.cpp):
+// Structure mirrors the other backends (Android OpenSL ES) so behaviour such as
 // one output AudioUnit per voice; Vorbis decoding and intro/loop sequencing
 // stay in shared engine code, and the render callback only pulls the requested
 // stereo block from the PcmStream (padding the tail with silence) plus pan and

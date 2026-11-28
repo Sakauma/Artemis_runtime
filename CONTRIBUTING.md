@@ -28,7 +28,7 @@ cmake -B build-lib -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_MAC_HOST=OFF
 cmake --build build-lib
 ```
 
-`ARTC_AUDIO_BACKEND=AUTO|OPENSL|OHAUDIO|APPLE|NULL` 选择音频后端；没有内建后端的
+`ARTC_AUDIO_BACKEND=AUTO|OPENSL|APPLE|NULL` 选择音频后端；没有内建后端的
 平台用 `EngineContext::SetAudioFactory` 注入自己的实现（见 README 的"平台支持"）。
 
 ## 提交前自查

@@ -33,9 +33,9 @@ First version prepared for public consumption as a library.
 - CI covers Linux and macOS (build + 35-test suite + install/packaging smoke +
   building `examples/embed` against the install), a sanitizer job (ASan+UBSan)
   and a CLI exit-code check. Supported targets are Android, macOS and Linux;
-  Windows is not a target (the games run natively there) and the OpenHarmony
-  backend inherited from upstream is carried in the sources but neither verified
-  nor supported.
+  Windows is not a target (the games run natively there), and the OpenHarmony
+  backend inherited from upstream was removed along with its `__OHOS__` and
+  `_WIN32` branches - the supported targets are POSIX only.
 - `tools/text-calibration.sh` renders a frame at several `ARTC_TEXT_SCALE`
   factors and reports the em size each produces.
 - `artemis-mac` debug captures are named `artemis-snap-*`/`artemis-window-*`.

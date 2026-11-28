@@ -5,11 +5,9 @@
 #include <filesystem>
 #include <fstream>
 #include <zlib.h>
-#if !defined(_WIN32)
 #include <fcntl.h>
 #include <unistd.h>
 #include <cerrno>
-#endif
 namespace artc {
 namespace {constexpr size_t max_bytes=64*1024*1024;}
 std::string SavePath(const std::string& directory,const std::string& file) {
@@ -48,7 +46,6 @@ bool WriteSaveFile(const std::string& path,const std::vector<uint8_t>& bytes) {
     const auto tmp=path+".tmp."+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+
         "."+std::to_string(++serial);
     bool ok=false;
-#if !defined(_WIN32)
     const int fd=open(tmp.c_str(),O_CREAT|O_EXCL|O_WRONLY,0600);
     if(fd<0)return false;
     size_t done=0;
@@ -59,10 +56,6 @@ bool WriteSaveFile(const std::string& path,const std::vector<uint8_t>& bytes) {
     }
     ok=done==bytes.size() && fsync(fd)==0;
     if(close(fd)!=0)ok=false;
-#else
-    {std::ofstream out(std::filesystem::path(tmp),std::ios::binary|std::ios::trunc);
-     if(out){out.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());out.flush();ok=bool(out);}}
-#endif
     if(ok)ok=std::rename(tmp.c_str(),path.c_str())==0;
     if(!ok)std::remove(tmp.c_str());
     return ok;
