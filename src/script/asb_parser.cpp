@@ -7,6 +7,7 @@
 #include "log/logger.h"
 #include "pack/pack_manager.h"
 
+#include <algorithm>
 #include <cstring>
 #include <cctype>
 #include <cstdlib>
@@ -194,6 +195,37 @@ bool AsbRunner::LoadBootAnchor(const std::string &file) {
     for (const auto &lp : script_.labels)
         global_labels_.emplace(lp.first, file);  // insert-only, see header
     halted_ = true;
+    return true;
+}
+
+bool AsbRunner::ReloadCurrent(std::string *error) {
+    if (error) error->clear();
+    if (!packs_) {
+        if (error) *error = "no pack source";
+        return false;
+    }
+    if (!loaded_ || current_file_.empty()) {
+        if (error) *error = "no script loaded";
+        return false;
+    }
+    std::vector<uint8_t> image;
+    if (!packs_->Read(current_file_, image)) {
+        if (error) *error = "script not found in packs: " + current_file_;
+        return false;
+    }
+    const std::string file = current_file_;
+    const size_t keep = pc_;
+    // Discard the loaded-script index, then re-parse and re-run the file's
+    // load-time Lua chunks. The original warns that the execution position may
+    // drift; we keep the instruction index when it still exists.
+    global_labels_.clear();
+    if (!Load(image, "")) {
+        if (error) *error = "parse failed: " + file;
+        return false;
+    }
+    current_file_ = file;
+    if (!script_.lines.empty()) pc_ = std::min(keep, script_.lines.size() - 1);
+    IndexLoadedLabels();
     return true;
 }
 

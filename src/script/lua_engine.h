@@ -363,6 +363,9 @@ private:
     bool TagDebugRaw(lua_State *L);
     // [debugprint level= data=] — debug-channel log line (0x1400c8c50).
     bool TagDebugPrint(const std::string &tag, TagAttrs &m);
+    // [debugreload dialog=] — discard the loaded scripts and reload the
+    // current one (0x1400c8dc0); a non-"0" dialog only logs here (no MessageBox).
+    bool TagDebugReload(const std::string &tag, TagAttrs &m);
     // [httpget]/[httppost] — one handler, method by tag name (0x1400ea700).
     bool TagHttp(const std::string &tag, TagAttrs &m);
     // input / auto-mode / event registries (lua_tags_input.cpp)
@@ -474,8 +477,15 @@ private:
     static int l_setEventHandler(lua_State *L);
     static int l_setEventFilter(lua_State *L);
     static int l_setTagFilter(lua_State *L);
-    bool FilterEvent(const std::string& kind,
-                     const std::vector<std::pair<std::string, std::string>>& attrs);
+    // Runs the framework's Lua event filter for one event. Returns the
+    // original dispatcher's code: 0 = dispatch the registered handler,
+    // 1 = "pretend dispatched" (skip the handler, report the event handled),
+    // 2 = "pretend failed" (skip the handler, let the caller's default
+    // handling continue). No filter, a non-numeric return, or a Lua error all
+    // count as 0 — the original logs the error and still dispatches
+    // (0x1400c66cf-0x1400c6702).
+    int FilterEvent(const std::string& kind,
+                    const std::vector<std::pair<std::string, std::string>>& attrs);
     int event_filter_ref_ = -2; // LUA_NOREF
     int tag_filter_ref_ = -2;   // LUA_NOREF
     static int l_overrideKey(lua_State *L);
@@ -526,10 +536,11 @@ private:
     static int l_getScriptBlock(lua_State *L);
     static int l_lyevent(lua_State *L);
     bool PushGlobalFn(const std::string &fn, bool quiet);
-    // Press dispatch → registered setonpush handler. Returns true when the
-    // key had a registration (the original then stops this frame's input
-    // dispatch — a consumed setonpush must not also drive the click path).
-    bool FireOnPush(int key);
+    // Press dispatch → registered setonpush handler. `repeat_face` selects
+    // the keyrepeat table (ctx+0x38a0, Push edge) instead of the default one
+    // (ctx+0x3890, Decide). Returns true only when the filter answered code 1,
+    // the original's "consumed" result that stops this frame's input dispatch.
+    bool FireOnPush(int key, bool repeat_face);
     static int l_debug(lua_State *L);
     static int l_debugSkip(lua_State *L);
     static int l_now(lua_State *L);
@@ -559,9 +570,12 @@ private:
     std::map<std::string, std::map<std::string, LyeventEntry>>
         lyevents_;            // layer id → event type (click/drag/...) → entry
     uint64_t lyevent_seq_ = 0; // mode-tag ordering for enable/disable resolution
-    // setonpush/delonpush registry (framework key→handler): the CLICK key
-    // (tap) drives button activation/dialog routing via setonpush_calllua.
+    // setonpush/delonpush registry (framework key→handler). The original has
+    // two per-key tables: ctx+0x3890 (no keyrepeat, queried through
+    // vtable+0x38) and ctx+0x38a0 (keyrepeat, vtable+0x18). The same key can
+    // live in both; delonpush clears both (0x1400e07e5-0x1400e0837).
     std::map<int, std::vector<std::pair<std::string, std::string>>> onpush_;
+    std::map<int, std::vector<std::pair<std::string, std::string>>> onpush_repeat_;
     // active draggable drag (slider pin). drag_id_ is the layer being moved;
     // drag_origin_ = pointer stage pos at press; drag_off_ = layer's stored
     // left/top offset at press (dragarea-relative).
@@ -643,14 +657,21 @@ public:
     };
     struct HttpPending { uint64_t id = 0; HttpResult result; };
     void SetHttpHandler(
-        std::function<void(const HttpRequest &, std::function<void(HttpResult)>)> handler) {
+        std::function<void(uint64_t id, const HttpRequest &,
+                           std::function<void(HttpResult)>)> handler) {
         http_handler_ = std::move(handler);
+    }
+    // Cancel one in-flight host request (the engine's s.http.cancel path).
+    void SetHttpCancelHandler(std::function<void(uint64_t id)> handler) {
+        http_cancel_handler_ = std::move(handler);
     }
 
 private:
     std::map<std::string, std::map<std::string, std::string>> onsoundfinish_;
     // One in-flight request (the original actor has a single socket slot).
-    std::function<void(const HttpRequest &, std::function<void(HttpResult)>)> http_handler_;
+    std::function<void(uint64_t, const HttpRequest &,
+                       std::function<void(HttpResult)>)> http_handler_;
+    std::function<void(uint64_t)> http_cancel_handler_;
     std::mutex http_mutex_;
     std::vector<HttpPending> http_ready_;
     uint64_t http_serial_ = 0, http_inflight_ = 0;
@@ -788,6 +809,9 @@ private:
     int touch_count_ = 0;
     int debug_mode_ = 0;
     int debug_level_ = 0;
+    // Lua source line of the Lua-side e:tag call, the closest analogue of the
+    // tag object's +0x58 line the original debugprint prints (0x1400c8d77).
+    int last_tag_line_ = 0;
     int script_status_ = 1;      // e:getScriptStatus / setScriptStatus
     uint64_t frame_number_ = 0;  // e:getFrameNumber, bumped each frame
     float flick_sensitivity_ = 0.f;

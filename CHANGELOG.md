@@ -8,6 +8,42 @@ All notable changes to this project are recorded here. The format follows
 
 ### Tags
 
+- The second audit round (42 `seton*`/`delon*` names, 13 `call` + 1 `jmp`
+  dispatcher entries) corrected the event contract end to end:
+  - `FilterEvent` now returns the original's three codes: 0 runs the handler,
+    1 reports the event handled without running it, 2 reports it unhandled so
+    the caller's default processing continues. A Lua error stays 0, as the
+    original logs it and still dispatches.
+  - `setonwindowbutton` publishes `s.status.windowbutton` only when a handler
+    exists and only code 1 consumes the button; a handler that merely runs
+    lets the host's close/minimize/restore happen (the framework's close
+    handler itself sends `exit`).
+  - `setonpush` keeps the original's two per-key tables (default on Decide,
+    `keyrepeat` on Push); only a code-1 filter stops the rest of the frame's
+    key dispatch, and `delonpush` clears both tables.
+  - The six layer events carry their registration name to the Lua filter
+    (`setonclick`, …) and click/rollover/drag events now pass the filter at
+    all; a code-2 click falls back to the default click handling.
+  - `setonvideofinish` fires on video EOF, `setonsoundfinish` and
+    `setonautomode*` pass the filter with their registered attrs, and
+    `NotifySetonEvent` raises the events this architecture has no internal
+    trigger for (`exec command=backlog` raises `setonbacklogin`).
+- `[httpget]`/`[httppost]` follow the original state machine: park the
+  interpreter, clear `s.http.cancel`, drop a second in-flight request *after*
+  clearing the flag, one request at a time. Results go to the variables named
+  by `varname_code`/`varname_data`; error codes -1/-2/-3 keep the original
+  Japanese texts; cancel releases the host request and writes no result. The
+  macOS host performs requests with `NSURLSession` (no form URL-encoding, no
+  timeout, GET has no body, multipart drops the urlencoded fields — all
+  matching the binary); a missing URL reports -1 without reaching the host.
+- `[debugreload]` discards the loaded-script index, re-parses the current
+  script (load-time Lua chunks included) and keeps the instruction index;
+  `dialog="0"` suppresses the notice. `[debugprint]` now logs the original's
+  `file(line): data` shape, with `level` selecting the log severity.
+- `[stop]` with `[autosave allow=2]` writes the engine snapshot to
+  `autosave.dat`, and a failed `[load file=…]` with `type=` still runs the
+  requested transition.
+
 - Four engine tags that were dispatched as unknown no-ops now have semantics.
   They were chosen by measurement, not by name: a census over the whole script
   corpus of the reference title (463 files across 11 pf8 volumes) shows these

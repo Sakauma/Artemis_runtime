@@ -199,8 +199,18 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
 // "stop → 停机等待 eqtag 排水" (pause, don't pop while a wait is queued)
 // from a [return] (always pops the frame).
 bool LuaEngine::TagStopReturn(const std::string &tag, TagAttrs &m) {
-    if (!stop_handler_) return false;
     if (tag == "stop" && auto_stop_stop_) SetAutoMode(false);
+    // Engine-level autosave: [autosave allow=2] makes a [stop] write the
+    // engine snapshot to autosave.dat (0x1400c7b97-0x1400c7bbc). Our snapshot
+    // is the ARCV checkpoint (scene/flow/audio), not the original BOWS VM blob;
+    // the destination file name matches.
+    if (tag == "stop" && autosave_state_ == 2 && !save_dir_.empty() && !saving_) {
+        if (SaveSnapshot("autosave.dat"))
+            Log(kLogInfo, "stop: engine autosave written");
+        else
+            Log(kLogWarn, "stop: engine autosave failed");
+    }
+    if (!stop_handler_) return false;
     stop_handler_(tag);
     return true;
 }
@@ -249,7 +259,17 @@ bool LuaEngine::TagSave(const std::string &tag, TagAttrs &m) {
 }
 
 bool LuaEngine::TagLoad(const std::string &tag, TagAttrs &m) {
-    if (m.count("file")) return LoadSnapshot(m.at("file"));
+    if (m.count("file")) {
+        if (LoadSnapshot(m.at("file"))) return true;
+        // Load failed: when `type` is present the original hands the same
+        // attrs to the trans handler (0x1400ca732 → 0x1400e10c0), i.e. it
+        // still runs the requested transition instead of doing nothing.
+        if (m.count("type")) {
+            TagTrans("trans", m);
+            return true;
+        }
+        return true;
+    }
     return true;
 }
 

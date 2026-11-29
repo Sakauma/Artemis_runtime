@@ -92,6 +92,10 @@ public:
     // registrations (game_start exists in both first.iet and macro2.iet —
     // the macro file must keep winning bare lookups from other contexts).
     bool LoadBootAnchor(const std::string &file);
+    // [debugreload] hot reload: discard the loaded-label index and re-parse the
+    // current script (the original clears ctx+0xaf8 and reloads ctx+0xb70).
+    // The cursor keeps the same instruction index when the file still has one.
+    bool ReloadCurrent(std::string *error);
     // A load replaces the old scenario and any suspended menu/event frames.
     void DiscardFlow();
     // ARCV v2 semantic flow capture. Validation has no runner/Lua side effects.

@@ -19,7 +19,9 @@
 #include "pack/pack_manager.h"
 #include "pack/sha1.h"
 #include "render/compositor.h"
+#include "script/asb_parser.h"
 #include "script/lua_engine.h"
+#include "util/save_storage.h"
 
 #include <chrono>
 #include <thread>
@@ -153,6 +155,9 @@ int main() {
             {"system.ini", "[WINDOWS]\nWIDTH=1280\nHEIGHT=720\n"},
             {"track.tga", std::string(track_tga.begin(), track_tga.end())},
             {"knob.tga", std::string(knob_tga.begin(), knob_tga.end())},
+            // [debugreload] hot reload: one load-time Lua chunk bumps a global.
+            {"reload.iet", "*start\n[lua]\nreload_count = (reload_count or 0) + 1\n"
+                           "[/lua]\n[stop]\n"},
         });
         std::ofstream out(pack_path, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char *>(bytes.data()),
@@ -514,6 +519,58 @@ int main() {
         Check(dbg.DispatchTag("debugprint", {}, false), "debugprint without attributes");
     }
 
+    // ---- debugreload: discard loaded scripts and re-read the current one ---
+    // 0x1400c8dc0 clears the loaded-script container, re-runs the loader on
+    // the current script (load-time Lua chunks included) and would show a
+    // message box unless dialog="0". The cursor keeps its instruction index.
+    {
+        artc::LuaEngine dr;
+        Check(dr.Init(&packs, ini, "windows", 1280, 720), "lua init for debugreload");
+        artc::AsbRunner runner;
+        runner.SetPackSource(&packs);
+        runner.SetLuaEngine(&dr);
+        dr.SetScriptRunner(&runner);
+        Check(runner.Jump("reload.iet", "start"), "load the hot-reload script");
+        Check(dr.DoString("assert(reload_count == 1, 'n=' .. tostring(reload_count))",
+                          "reload-first-load"), "the load-time chunk ran once");
+        const size_t before = runner.CurrentIndex();
+        Check(dr.DispatchTag("debugreload", {}, false), "debugreload dispatches");
+        Check(runner.Loaded(), "the current script is still loaded after the reload");
+        Check(runner.CurrentIndex() == before, "the cursor keeps its instruction index");
+        Check(dr.DoString("assert(reload_count == 2, 'n=' .. tostring(reload_count))",
+                          "reload-again"), "the reload re-ran the load-time Lua chunk");
+        Check(dr.DispatchTag("debugreload", {{"dialog", "0"}}, false),
+              "debugreload with dialog=0");
+        Check(dr.DoString("assert(reload_count == 3)", "reload-silent"),
+              "dialog=0 still reloads, only the notice is suppressed");
+    }
+
+    // ---- [stop] with [autosave allow=2] writes the engine autosave ---------
+    {
+        SilentAudio out;
+        artc::AudioChannels snd(out);
+        artc::Compositor comp;
+        const fs::path root = fs::temp_directory_path() /
+                              ("artc_stop_autosave_" + std::to_string(
+                                   std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::create_directories(root);
+        artc::LuaEngine au;
+        Check(au.Init(&packs, ini, "windows", 1280, 720, &comp, &out, &snd),
+              "lua init for stop autosave");
+        au.SetSaveDir(root.string());
+        Check(au.DoString("function onSaveH(e, p) return true end;"
+                          "e:setEventHandler{onSave='onSaveH'}", "stop-autosave-handler"),
+              "register the save handler");
+        int stops = 0;
+        au.SetStopHandler([&stops](const std::string &) { ++stops; });
+        Check(au.DispatchTag("autosave", {{"allow", "2"}}, false), "autosave allow=2");
+        Check(au.DispatchTag("stop", {}, false), "stop dispatches");
+        Check(stops == 1, "the host stop handler still runs");
+        const auto path = artc::SavePath(root.string(), "autosave.dat");
+        Check(!path.empty() && fs::exists(path), "stop writes autosave.dat");
+        fs::remove_all(root);
+    }
+
     // ---- generic seton events the engine has no built-in trigger for -----
     // backlogin/out and dirchg are raised through NotifySetonEvent; the
     // registration + filter + dispatch path is the same as every other event.
@@ -544,20 +601,28 @@ int main() {
 
     // ---- httpget/httppost: async request, wait state, named results ------
     // 0x1400ea700 only starts the request and parks the interpreter; the
-    // result goes to varname_code/varname_data, one request at a time.
+    // result goes to varname_code/varname_data, one request at a time. A
+    // second tag is dropped but still clears s.http.cancel first (the handler
+    // clears the flag before request() checks the in-flight slot).
     {
         artc::LuaEngine h;
         Check(h.Init(&packs, ini, "windows", 1280, 720), "lua init for http");
         int calls = 0;
         bool saw_post = false, saw_header = false, saw_field = false;
-        h.SetHttpHandler([&](const artc::LuaEngine::HttpRequest &req,
+        uint64_t last_id = 0;
+        std::vector<std::string> last_field_names;
+        h.SetHttpHandler([&](uint64_t id, const artc::LuaEngine::HttpRequest &req,
                              std::function<void(artc::LuaEngine::HttpResult)> done) {
             ++calls;
+            last_id = id;
             saw_post = req.post;
             for (const auto &kv : req.headers)
                 if (kv.first == "X-Test" && kv.second == "1") saw_header = true;
-            for (const auto &kv : req.fields)
+            last_field_names.clear();
+            for (const auto &kv : req.fields) {
+                last_field_names.push_back(kv.first);
                 if (kv.first == "k" && kv.second == "v") saw_field = true;
+            }
             artc::LuaEngine::HttpResult r;
             r.code = 200;
             r.data = "body";
@@ -571,10 +636,12 @@ int main() {
         Check(h.IsWaiting(), "an in-flight request suspends the script");
         h.RunEnterFrame();
         Check(!h.IsWaiting(), "the completed request resumes the script");
-        Check(calls == 1 && !saw_post && saw_header, "the host saw the GET with its header");
+        Check(calls == 1 && last_id != 0 && !saw_post && saw_header,
+              "the host saw the GET with its header and an id");
         Check(h.DoString("assert(e:var('t.code') == '200' and e:var('t.data') == 'body', "
                          "'c=' .. tostring(e:var('t.code')))", "http-vars"),
               "results are written to the named variables");
+        // POST urlencoded: raw key=value pairs, no URL encoding.
         Check(h.DispatchTag("httppost", {{"url", "http://example/y"},
                                          {"key0", "k"}, {"value0", "v"},
                                          {"varname_code", "t.pcode"}}, false),
@@ -583,20 +650,55 @@ int main() {
         Check(saw_post && saw_field, "the host saw the POST form field");
         Check(h.DoString("assert(e:var('t.pcode') == '200', 'c=' .. tostring(e:var('t.pcode')))",
                           "http-post-code"), "the POST result is written");
-        // Missing header value is a script error: no request, no wait.
+        // A header key without its value ends the header loop silently; the
+        // request is still sent (0x14010e6f5).
         const int before = calls;
         Check(h.DispatchTag("httpget", {{"url", "http://example/z"},
-                                        {"header_key0", "X-Bad"}}, false),
+                                        {"header_key0", "X-Bad"},
+                                        {"varname_code", "t.zcode"}}, false),
               "malformed header still handled");
-        Check(calls == before && !h.IsWaiting(), "a malformed header is not sent");
-        // Cancel: the request ends without writing results.
+        Check(calls == before + 1 && h.IsWaiting(), "a malformed header still sends");
+        h.RunEnterFrame();
+        Check(!h.IsWaiting(), "the malformed-header request completes");
+        // A field name with neither value nor file is a script-level error,
+        // but the request is still sent without that field (0x14010f446).
+        const int before2 = calls;
+        Check(h.DispatchTag("httppost", {{"url", "http://example/w"},
+                                         {"key0", "only-name"},
+                                         {"varname_code", "t.wcode"}}, false),
+              "nameless field still handled");
+        Check(calls == before2 + 1 && h.IsWaiting(), "a value-less field still sends");
+        Check(last_field_names.empty(), "the value-less field is not sent");
+        h.RunEnterFrame();
+        // POST with a file: multipart drops every urlencoded field
+        // (0x14010f516 → 0x14010f698 never reads the urlencoded table).
+        size_t file_count = 0, field_count = 0;
+        h.SetHttpHandler([&](uint64_t, const artc::LuaEngine::HttpRequest &req,
+                             std::function<void(artc::LuaEngine::HttpResult)> done) {
+            ++calls;
+            file_count = req.files.size();
+            field_count = req.fields.size();
+            artc::LuaEngine::HttpResult r;
+            r.code = 200;
+            done(r);
+        });
+        Check(h.DispatchTag("httppost", {{"url", "http://example/f"},
+                                         {"key0", "a"}, {"value0", "b"},
+                                         {"key1", "up"}, {"file1", "/tmp/x.bin"}}, false),
+              "multipart request dispatches");
+        h.RunEnterFrame();
+        Check(file_count == 1 && field_count == 0,
+              "with a file the urlencoded fields are dropped");
+        // Cancel: the engine releases the host request and writes no result.
         artc::LuaEngine hc;
         Check(hc.Init(&packs, ini, "windows", 1280, 720), "lua init for http cancel");
         int cancel_calls = 0;
-        hc.SetHttpHandler([&](const artc::LuaEngine::HttpRequest &,
+        uint64_t cancel_id = 0;
+        hc.SetHttpHandler([&](uint64_t, const artc::LuaEngine::HttpRequest &,
                               std::function<void(artc::LuaEngine::HttpResult)>) {
             ++cancel_calls;   // never completes
         });
+        hc.SetHttpCancelHandler([&](uint64_t id) { cancel_id = id; });
         Check(hc.DispatchTag("httpget", {{"url", "http://example/slow"},
                                          {"varname_code", "t.code"}}, false),
               "slow httpget dispatches");
@@ -604,20 +706,45 @@ int main() {
               "set s.http.cancel");
         hc.RunEnterFrame();
         Check(!hc.IsWaiting(), "the cancel flag releases the wait");
-        Check(hc.DoString("assert(e:var('t.code') ~= '200', 'c=' .. tostring(e:var('t.code')))",
+        Check(cancel_id != 0, "the host request is cancelled");
+        Check(hc.DoString("assert(e:var('t.code') == '', 'c=' .. tostring(e:var('t.code')))",
                           "http-cancel-no-result"), "a cancelled request writes no result");
-        // A second request while one is in flight is silently dropped.
+        // A second request while one is in flight is dropped, but the handler
+        // already cleared s.http.cancel (0x1400ea770 runs before request()).
         artc::LuaEngine h2;
         Check(h2.Init(&packs, ini, "windows", 1280, 720), "lua init for http in-flight");
         int inflight_calls = 0;
-        h2.SetHttpHandler([&](const artc::LuaEngine::HttpRequest &,
+        h2.SetHttpHandler([&](uint64_t, const artc::LuaEngine::HttpRequest &,
                               std::function<void(artc::LuaEngine::HttpResult)>) {
             ++inflight_calls;   // never completes
         });
         Check(h2.DispatchTag("httpget", {{"url", "http://example/a"}}, false), "first request");
+        Check(h2.DoString("e:tag{'var', name='s.http.cancel', data='1'}", "inflight-cancel-1"),
+              "set the cancel flag while in flight");
         Check(h2.DispatchTag("httpget", {{"url", "http://example/b"}}, false), "second request");
         Check(inflight_calls == 1, "only one request may be in flight");
-        // No host transport: report the original's -2 failure instead of hanging.
+        Check(h2.DoString("assert(e:var('s.http.cancel') == '0', 'v=' .. "
+                          "tostring(e:var('s.http.cancel')))", "inflight-clear"),
+              "a dropped second request still clears s.http.cancel");
+        // Missing url: the original reports the DNS/bad-url error (-1) and
+        // never calls the host.
+        artc::LuaEngine hm;
+        Check(hm.Init(&packs, ini, "windows", 1280, 720), "lua init for http missing url");
+        int missing_calls = 0;
+        hm.SetHttpHandler([&](uint64_t, const artc::LuaEngine::HttpRequest &,
+                              std::function<void(artc::LuaEngine::HttpResult)>) {
+            ++missing_calls;
+        });
+        Check(hm.DispatchTag("httpget", {{"varname_code", "t.bad"},
+                                         {"varname_data", "t.badmsg"}}, false),
+              "httpget without url dispatches");
+        hm.RunEnterFrame();
+        Check(missing_calls == 0, "a missing url never reaches the host");
+        Check(hm.DoString("assert(e:var('t.bad') == '-1' and "
+                          "string.find(e:var('t.badmsg'), 'ドメイン', 1, true), "
+                          "'c=' .. tostring(e:var('t.bad')))", "http-missing-url"),
+              "a missing url reports -1 with the domain error text");
+        // No host transport: same DNS failure as a disconnected machine.
         artc::LuaEngine hn;
         Check(hn.Init(&packs, ini, "windows", 1280, 720), "lua init for http without host");
         Check(hn.DispatchTag("httpget", {{"url", "http://example/n"},
@@ -626,10 +753,10 @@ int main() {
               "httpget without a host dispatches");
         hn.RunEnterFrame();
         Check(!hn.IsWaiting(), "the fallback failure releases the wait");
-        Check(hn.DoString("assert(e:var('t.code') == '-2' and "
-                          "string.find(e:var('t.data'), '通信', 1, true), "
+        Check(hn.DoString("assert(e:var('t.code') == '-1' and "
+                          "string.find(e:var('t.data'), 'ドメイン', 1, true), "
                           "'c=' .. tostring(e:var('t.code')))", "http-nohost"),
-              "without a host the original -2 failure is reported");
+              "without a host the original -1 failure is reported");
     }
 
     // ---- os.execute() is the "shell exists" probe -----------------------
@@ -741,10 +868,12 @@ int main() {
               "exec skip fires commandskipin");
     }
 
-    // ---- windowbutton events: per-button registration and dispatch ------
-    // The original registers one [setonwindowbutton] event per `button` and
-    // calls it when the OS reports the window button (0 close, 1 restore,
-    // 2 minimize); a consuming handler keeps the window open.
+    // ---- windowbutton events: per-button/default slots and filter codes ---
+    // The original registers one [setonwindowbutton] event per `button` (a
+    // registration without `button` takes the default slot), publishes
+    // s.status.windowbutton only when a handler exists, and consumes the
+    // button only when the Lua event filter answers code 1 — a handler that
+    // merely runs leaves the default close/minimize/restore to the host.
     {
         artc::LuaEngine wb;
         Check(wb.Init(&packs, ini, "windows", 1280, 720), "lua init for windowbutton");
@@ -755,17 +884,178 @@ int main() {
         Check(wb.DispatchTag("setonwindowbutton", {{"button", "0"}, {"handler", "calllua"},
                                                    {"function", "onWindowButton"}}, false),
               "register the close button");
-        Check(wb.NotifyWindowButton(0), "the close event is consumed");
+        Check(!wb.NotifyWindowButton(0),
+              "a handler that runs does not consume the button");
         Check(wb.DoString("assert(#windowButtons == 1 and windowButtons[1] == '0', "
                           "'n=' .. #windowButtons)", "check-close"),
-              "the close handler runs");
+              "the close handler runs and the host default action stays");
         Check(!wb.NotifyWindowButton(1), "an unregistered button is not consumed");
-        Check(wb.DispatchTag("setonwindowbutton", {{"button", "2"}, {"handler", "calllua"},
-                                                   {"function", "onWindowButton"}}, false),
-              "register minimize");
-        Check(wb.NotifyWindowButton(2), "the minimize event is consumed");
+        Check(wb.DoString("assert(#windowButtons == 1)", "check-unregistered"),
+              "an unregistered button runs no handler");
+        // A registration without `button` is the original's default slot and
+        // catches every button without an explicit entry (0x1400c278b).
+        Check(wb.DispatchTag("setonwindowbutton", {{"handler", "calllua"},
+                                                   {"function", "onAnyButton"}}, false),
+              "register the default slot");
+        Check(wb.DoString("function onAnyButton(e, p) windowButtons[#windowButtons+1] = "
+                          "'any:' .. tostring(p.button) end", "any-handler"),
+              "define the default-slot handler");
+        Check(!wb.NotifyWindowButton(1), "the default slot does not consume either");
+        Check(wb.DoString("assert(windowButtons[2] == 'any:nil', 'v=' .. "
+                          "tostring(windowButtons[2]))", "check-default-slot"),
+              "the default slot runs for a button with no explicit entry");
+        // Filter code 1 ("pretend dispatched") is the only way to consume it.
+        Check(wb.DoString("e:setEventFilter(function(e, nm, p) "
+                          "if nm == 'setonwindowbutton' then return 1 end return 0 end)",
+                          "windowbutton-filter"), "install a consuming filter");
+        Check(wb.NotifyWindowButton(0), "filter code 1 consumes the close button");
+        Check(wb.DoString("assert(#windowButtons == 2)", "filter-consumed"),
+              "a consumed button runs no handler");
+        Check(wb.DoString("e:setEventFilter(nil)", "clear-windowbutton-filter"),
+              "clear the filter");
         Check(wb.DispatchTag("delonwindowbutton", {{"button", "0"}}, false), "unregister close");
+        Check(wb.DispatchTag("delonwindowbutton", {}, false), "unregister the default slot");
         Check(!wb.NotifyWindowButton(0), "the close event is free again");
+    }
+
+    // ---- event filter codes: 1 consumes, 2 continues with the default ----
+    // The dispatcher's code semantics (0x1400c66c4-0x1400c66ca): 0 runs the
+    // handler, 1 reports the event handled without running it, 2 reports it
+    // unhandled so the caller's default processing still happens.
+    {
+        artc::Compositor comp;
+        comp.Init(1280, 720);
+        comp.SetProps("70.1", {{"w", "100"}, {"h", "100"}, {"left", "0"}, {"top", "0"}});
+        const_cast<artc::Layer &>(comp.Layers().front()).texture = 1;
+        artc::LuaEngine ev;
+        Check(ev.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for filter codes");
+        Check(ev.DoString("fired=0; function onFilterClick(e,p) fired=fired+1 end;"
+                          "e:tag{'lyevent', id='70.1', type='click', handler='calllua',"
+                          "['function']='onFilterClick'}", "filter-click-setup"),
+              "register the filtered click");
+        ev.SetWaiting(true);
+        Check(ev.DoString("e:setEventFilter(function(e,nm,p) return 1 end)",
+                          "filter-code-1"), "install a code-1 filter");
+        ev.ClickAt(10, 10);
+        ev.RunEnterFrame();
+        Check(ev.IsWaiting(), "filter code 1 consumes the click");
+        Check(ev.DoString("assert(fired==0)", "code1-no-handler"),
+              "filter code 1 skips the registered handler");
+        Check(ev.DoString("e:setEventFilter(function(e,nm,p) return 2 end)",
+                          "filter-code-2"), "install a code-2 filter");
+        ev.ClickAt(10, 10);
+        ev.RunEnterFrame();
+        Check(!ev.IsWaiting(), "filter code 2 continues with the default handling");
+        Check(ev.DoString("assert(fired==0)", "code2-no-handler"),
+              "filter code 2 skips the registered handler");
+        Check(ev.DoString("e:setEventFilter(nil)", "filter-code-clear"), "clear the filter");
+    }
+
+    // ---- setonclick and lyevent write the same ILayer event slot ---------
+    // 0x1400df54a → ILayer::SetEvent 0x1400a4a50, the same slots [lyevent]
+    // uses; the newest registration wins and the Lua filter receives the
+    // registration name ("setonclick" vs "lyevent").
+    {
+        artc::Compositor comp;
+        comp.Init(1280, 720);
+        comp.SetProps("70.2", {{"w", "100"}, {"h", "100"}, {"left", "0"}, {"top", "0"}});
+        const_cast<artc::Layer &>(comp.Layers().front()).texture = 1;
+        artc::LuaEngine ev;
+        Check(ev.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for seton slots");
+        Check(ev.DoString("seen=''; setonHits=0; lyHits=0;"
+                          "function onSetonClick(e,p) setonHits=setonHits+1 end;"
+                          "function onLyClick(e,p) lyHits=lyHits+1 end;"
+                          "e:setEventFilter(function(e,nm,p) seen=nm return 0 end)",
+                          "seton-slot-setup"), "define slot handlers and a name filter");
+        Check(ev.DispatchTag("setonclick", {{"id", "70.2"}, {"handler", "calllua"},
+                                            {"function", "onSetonClick"}}, false),
+              "register setonclick");
+        ev.ClickAt(10, 10);
+        ev.RunEnterFrame();
+        Check(ev.DoString("assert(setonHits==1 and lyHits==0 and seen=='setonclick', "
+                          "'s='..setonHits..' l='..lyHits..' seen='..seen)", "setonclick-fires"),
+              "setonclick fires from the shared click slot and the filter sees its name");
+        Check(ev.DispatchTag("lyevent", {{"id", "70.2"}, {"type", "click"},
+                                         {"handler", "calllua"},
+                                         {"function", "onLyClick"}}, false),
+              "register lyevent over the same layer");
+        ev.ClickAt(10, 10);
+        ev.RunEnterFrame();
+        Check(ev.DoString("assert(setonHits==1 and lyHits==1 and seen=='lyevent', "
+                          "'s='..setonHits..' l='..lyHits..' seen='..seen)", "lyevent-wins"),
+              "lyevent replaces the setonclick slot and the filter sees lyevent");
+        Check(ev.DispatchTag("delonclick", {{"id", "70.2"}}, false), "delonclick clears the slot");
+        ev.ClickAt(10, 10);
+        ev.RunEnterFrame();
+        Check(ev.DoString("assert(setonHits==1 and lyHits==1)", "delon-clears"),
+              "delonclick removes the shared click slot");
+        Check(ev.DispatchTag("setonclick", {{"id", "no-such-layer"},
+                                            {"function", "onSetonClick"}}, false),
+              "an unknown layer id is accepted as a no-op");
+        ev.ClickAt(10, 10);
+        ev.RunEnterFrame();
+        Check(ev.DoString("assert(setonHits==1)", "unknown-layer-no-op"),
+              "an unknown layer id registers nothing");
+    }
+
+    // ---- setonpush: only filter code 1 stops the rest of the frame's keys --
+    // A handler that runs reports "unhandled" (dispatcher returns 1), so the
+    // remaining pressed keys are still dispatched; a code-1 filter consumes
+    // the key and breaks the loop (0x1400c0d11 / 0x1400c0dbe).
+    {
+        artc::LuaEngine pk;
+        Check(pk.Init(&packs, ini, "windows", 1280, 720), "lua init for push keys");
+        Check(pk.DoString("pa=0; pb=0; function pushA() pa=pa+1 end;"
+                          "function pushB() pb=pb+1 end", "push-handlers"),
+              "define the push handlers");
+        Check(pk.DispatchTag("setonpush", {{"key", "5"}, {"function", "pushA"}}, false),
+              "register key 5");
+        Check(pk.DispatchTag("setonpush", {{"key", "6"}, {"function", "pushB"}}, false),
+              "register key 6");
+        pk.PushKeyDown(5);
+        pk.PushKeyDown(6);
+        pk.RunEnterFrame();
+        Check(pk.DoString("assert(pa==1 and pb==1, 'a='..pa..' b='..pb)", "push-both"),
+              "a running handler leaves the frame's other keys alone");
+        pk.EndFrame();
+        pk.PushKeyUp(5);
+        pk.PushKeyUp(6);
+        pk.RunEnterFrame();
+        pk.EndFrame();
+        Check(pk.DoString("pa=0; pb=0; e:setEventFilter(function(e,nm,p) "
+                          "if nm=='setonpush' then return 1 end return 0 end)",
+                          "push-filter"), "install a consuming push filter");
+        pk.PushKeyDown(5);
+        pk.PushKeyDown(6);
+        pk.RunEnterFrame();
+        Check(pk.DoString("assert(pa==0 and pb==0, 'a='..pa..' b='..pb)", "push-consumed"),
+              "filter code 1 skips the handler and stops the frame's key dispatch");
+    }
+
+    // ---- setoncontrolskipin: filter gets the registered attrs, code 1 wins -
+    // keyevent.lua:21-22 returns 1 for both control-skip names, so the
+    // registered label="last" handler must never run (init.lua:346-347).
+    {
+        artc::LuaEngine fc;
+        Check(fc.Init(&packs, ini, "windows", 1280, 720), "lua init for controlskip filter");
+        Check(fc.DoString("ctrlSeen=''; ctrlHits=0;"
+                          "function onCtrlFilter(e,p) ctrlHits=ctrlHits+1 end;"
+                          "e:setEventFilter(function(e,nm,p) "
+                          "if nm=='setoncontrolskipin' then ctrlSeen=tostring(p.label) return 1 end "
+                          "return 0 end);"
+                          "e:tag{'keyconfig', role='14', keys='17'};"
+                          "e:tag{'setoncontrolskipin', label='last', handler='calllua',"
+                          "['function']='onCtrlFilter'}", "ctrl-filter-setup"),
+              "register the filtered control-skip event");
+        fc.PushKeyDown(17);
+        fc.RunEnterFrame();
+        Check(fc.DoString("assert(ctrlSeen=='last', 'seen='..ctrlSeen)", "ctrl-filter-attrs"),
+              "the filter receives the registered attrs, not a synthetic key");
+        Check(fc.DoString("assert(ctrlHits==0, 'n='..ctrlHits)", "ctrl-filter-code1"),
+              "filter code 1 keeps the registered handler from running");
+        fc.PushKeyUp(17);
+        fc.RunEnterFrame();
+        fc.EndFrame();
     }
 
     // ---- caption: no data clears the window title ------------------------

@@ -212,16 +212,24 @@ bool LuaEngine::TagSoundFinish(const std::string &tag, TagAttrs &m) {
 // which routes button activation / dialog / UI key handling. Without
 // this, tap-driven UI (dialog yes/no, key nav) stays dead.
 bool LuaEngine::TagSetOnPush(const std::string &tag, TagAttrs &m) {
-    if (!compositor_) return false;
+    // No layer involved: the original keys a plain map (ctx+0x3890/0x38a0),
+    // so a headless engine must be able to register it too.
     const auto &ks = m.find("key");
     // The original atoi's a missing `key` to 0 and still stores the entry
     // (0x1400dfab9-0x1400dfae6); key 0 simply never matches a press. Do not
     // drop it — delonpush{key=0} must be able to remove it again.
     const int key = ks == m.end() ? 0 : std::atoi(ks->second.c_str());
+    // keyrepeat truthiness is "present and not the one-byte string 0"
+    // (0x1400dfa2f-0x1400dfa52): only that decides which table gets the event.
+    const auto rk = m.find("keyrepeat");
+    const bool repeat = rk != m.end() && rk->second != "0";
     if (tag == "setonpush") {
-        onpush_[key] = {m.begin(), m.end()};
+        std::vector<std::pair<std::string, std::string>> attrs(m.begin(), m.end());
+        (repeat ? onpush_repeat_ : onpush_)[key] = std::move(attrs);
     } else {
+        // delonpush removes the key from both tables.
         onpush_.erase(key);
+        onpush_repeat_.erase(key);
     }
     return true;
 }
@@ -270,7 +278,9 @@ bool LuaEngine::TagGenericSetOn(const std::string &tag, TagAttrs &m) {
             return true;
         }
         std::vector<std::pair<std::string, std::string>> attrs(m.begin(), m.end());
-        StoreLyevent(id, attrs, type);
+        // Carry the registration name ("setonclick", …): the dispatcher hands
+        // exactly that name to the Lua event filter (slot+8).
+        StoreLyevent(id, attrs, type, tag.c_str());
         return true;
     }
     if (key == "onwindowbutton") {
@@ -319,7 +329,6 @@ bool LuaEngine::TagGenericSetOn(const std::string &tag, TagAttrs &m) {
 }
 
 bool LuaEngine::NotifyWindowButton(int button) {
-    sysvals_["status.windowbutton"] = std::to_string(button);
     // [avoid windowbutton] policy for the window buttons while avoiding:
     // 0 = swallow, 1 = pass, 2 = close avoid then continue.
     if (avoid_on_) {
@@ -332,8 +341,16 @@ bool LuaEngine::NotifyWindowButton(int button) {
     if (it != windowbutton_events_.end()) attrs = &it->second;
     else if (windowbutton_has_default_) attrs = &windowbutton_default_;
     if (!attrs) return false;
-    if (!FilterEvent("setonwindowbutton", *attrs)) return true;
-    return DispatchSetonAttrs(*attrs);
+    // s.status.windowbutton is only published when a handler exists
+    // (0x1400c23f1/0x1400c23fb live inside the dispatch helper).
+    sysvals_["status.windowbutton"] = std::to_string(button);
+    const int code = FilterEvent("setonwindowbutton", *attrs);
+    if (code == 0) DispatchSetonAttrs(*attrs);
+    // Only filter code 1 ("pretend dispatched") consumes the window button.
+    // A handler that merely ran leaves the default close/minimize/restore to
+    // the host — boot.lua's close handler itself calls tag{"exit"}, so the
+    // window must still close (0x1400c27a9).
+    return code == 1;
 }
 
 } // namespace artc

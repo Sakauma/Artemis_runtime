@@ -262,10 +262,15 @@ struct Engine {
             if (hidden) [NSCursor hide];
             else [NSCursor unhide];
         });
-        // [httpget]/[httppost] — the engine parks the script until the
-        // request finishes; the host performs it with NSURLSession. The
-        // original speaks plain HTTP (no TLS); NSURLSession is a superset.
-        ctx->lua().SetHttpHandler([](const artc::LuaEngine::HttpRequest &req,
+        // [httpget]/[httppost] — the engine parks the script until the request
+        // finishes; the host performs it with NSURLSession. The original speaks
+        // plain HTTP without TLS, has no timeout, never follows a redirect on
+        // GET (one hop on POST) and sends form bytes unencoded; NSURLSession is
+        // a superset, so the redirect/timeout differences are documented rather
+        // than emulated. Cancellation releases the in-flight task.
+        static NSMutableDictionary *g_http_tasks = nil;
+        if (!g_http_tasks) g_http_tasks = [[NSMutableDictionary alloc] init];
+        ctx->lua().SetHttpHandler([](uint64_t id, const artc::LuaEngine::HttpRequest &req,
                                      std::function<void(artc::LuaEngine::HttpResult)> done) {
             @autoreleasepool {
                 NSString *url_text = [NSString stringWithUTF8String:req.url.c_str()];
@@ -279,46 +284,44 @@ struct Engine {
                 if (!url) { fail(-1, "ドメインが見つからないか、不正なURLです (0,0)"); return; }
                 NSMutableURLRequest *rq = [NSMutableURLRequest requestWithURL:url];
                 rq.HTTPMethod = req.post ? @"POST" : @"GET";
-                rq.timeoutInterval = 30;
+                // The original has no timeout (sock+0x34 is only cleared).
+                rq.timeoutInterval = 86400.0 * 7.0;
                 for (const auto &h : req.headers)
                     [rq setValue:[NSString stringWithUTF8String:h.second.c_str()]
                         forHTTPHeaderField:[NSString stringWithUTF8String:h.first.c_str()]];
                 if (req.post) {
-                    auto escape = [](const std::string &v) {
-                        NSString *s = [NSString stringWithUTF8String:v.c_str()];
-                        return s ? [s stringByAddingPercentEncodingWithAllowedCharacters:
-                                          [NSCharacterSet URLQueryAllowedCharacterSet]]
-                                 : @"";
-                    };
+                    // Original bytes: key=value joined by '&', no URL encoding.
+                    NSMutableData *body = [NSMutableData data];
                     if (req.files.empty()) {
-                        NSMutableString *body = [NSMutableString string];
-                        bool first = true;
                         for (const auto &f : req.fields) {
-                            if (!first) [body appendString:@"&"];
-                            first = false;
-                            [body appendFormat:@"%@=%@", escape(f.first), escape(f.second)];
+                            if (body.length)
+                                [body appendData:[@"&" dataUsingEncoding:NSUTF8StringEncoding]];
+                            [body appendData:[NSData dataWithBytes:f.first.data()
+                                                             length:f.first.size()]];
+                            [body appendData:[@"=" dataUsingEncoding:NSUTF8StringEncoding]];
+                            [body appendData:[NSData dataWithBytes:f.second.data()
+                                                             length:f.second.size()]];
                         }
-                        rq.HTTPBody = [body dataUsingEncoding:NSUTF8StringEncoding];
+                        rq.HTTPBody = body;
                         [rq setValue:@"application/x-www-form-urlencoded"
                             forHTTPHeaderField:@"Content-Type"];
                     } else {
                         NSString *boundary = [NSString stringWithFormat:@"--%u", arc4random()];
-                        NSMutableData *body = [NSMutableData data];
-                        for (const auto &f : req.fields) {
-                            [body appendData:[[NSString stringWithFormat:
-                                @"--%@\r\nContent-Disposition: form-data; name=\"%@\"\r\n\r\n%@\r\n",
-                                boundary, escape(f.first), escape(f.second)]
-                                dataUsingEncoding:NSUTF8StringEncoding]];
-                        }
                         for (const auto &f : req.files) {
                             NSString *path = [NSString stringWithUTF8String:f.second.c_str()];
                             NSData *file = path ? [NSData dataWithContentsOfFile:path] : nil;
-                            if (!file) { fail(-1, "ファイルが見つかりません (0,0)"); return; }
+                            if (!file) {
+                                // The original reports the missing file and
+                                // keeps building/sending the request.
+                                artc::Log(artc::kLogError,
+                                          "mac host: http file not found: " + f.second);
+                                continue;
+                            }
                             NSString *name = [path lastPathComponent];
                             [body appendData:[[NSString stringWithFormat:
                                 @"--%@\r\nContent-Disposition: form-data; name=\"%@\"; filename=\"%@\"\r\n"
                                  "Content-Type: application/octet-stream\r\n\r\n",
-                                boundary, escape(f.first), name]
+                                boundary, [NSString stringWithUTF8String:f.first.c_str()], name]
                                 dataUsingEncoding:NSUTF8StringEncoding]];
                             [body appendData:file];
                             [body appendData:[@"\r\n" dataUsingEncoding:NSUTF8StringEncoding]];
@@ -326,7 +329,8 @@ struct Engine {
                         [body appendData:[[NSString stringWithFormat:@"--%@--\r\n", boundary]
                             dataUsingEncoding:NSUTF8StringEncoding]];
                         rq.HTTPBody = body;
-                        [rq setValue:[NSString stringWithFormat:@"multipart/form-data; boundary=%@", boundary]
+                        [rq setValue:[NSString stringWithFormat:
+                                          @"multipart/form-data; boundary=%@", boundary]
                             forHTTPHeaderField:@"Content-Type"];
                     }
                 }
@@ -334,9 +338,20 @@ struct Engine {
                     dataTaskWithRequest:rq
                       completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
                           artc::LuaEngine::HttpResult out;
+                          @synchronized(g_http_tasks) {
+                              [g_http_tasks removeObjectForKey:@(id)];
+                          }
                           if (error || !resp) {
-                              out.code = -2;
-                              out.data = "サーバとの通信に失敗しました (0,0)";
+                              const bool lookup =
+                                  error && [error.domain isEqualToString:NSURLErrorDomain] &&
+                                  (error.code == NSURLErrorCannotFindHost ||
+                                   error.code == NSURLErrorDNSLookupFailed ||
+                                   error.code == NSURLErrorBadURL ||
+                                   error.code == NSURLErrorUnsupportedURL);
+                              out.code = lookup ? -1 : -2;
+                              out.data = lookup
+                                  ? "ドメインが見つからないか、不正なURLです (0,0)"
+                                  : "サーバとの通信に失敗しました (0,0)";
                           } else {
                               out.code = (int)[(NSHTTPURLResponse *)resp statusCode];
                               if (data && data.length)
@@ -344,8 +359,17 @@ struct Engine {
                           }
                           done(out);
                       }];
+                @synchronized(g_http_tasks) { g_http_tasks[@(id)] = task; }
                 [task resume];
             }
+        });
+        ctx->lua().SetHttpCancelHandler([](uint64_t id) {
+            NSURLSessionDataTask *task = nil;
+            @synchronized(g_http_tasks) {
+                task = [g_http_tasks objectForKey:@(id)];
+                [g_http_tasks removeObjectForKey:@(id)];
+            }
+            if (task) [task cancel];
         });
         // [exec command=fullscreen|minimize] — window commands. The original
         // toggles fullscreen and minimizes/restores the window; on macOS those

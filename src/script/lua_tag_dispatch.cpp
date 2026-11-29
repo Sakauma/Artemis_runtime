@@ -173,6 +173,7 @@ LuaEngine::TagTable() {
         // `ret 0` in this build, so a no-op is exactly the original behaviour;
         // uidel only removes a slider widget (we have none).
         {"debugprint", &LuaEngine::TagDebugPrint},
+        {"debugreload", &LuaEngine::TagDebugReload},
         {"httpget", &LuaEngine::TagHttp},
         {"httppost", &LuaEngine::TagHttp},
         {"lua", &LuaEngine::TagNoOp}, {"statusbar", &LuaEngine::TagNoOp},
@@ -219,6 +220,14 @@ LuaEngine::TagTable() {
 int LuaEngine::l_tag(lua_State *L) {
     LuaEngine *self = Self(L);
     if (!self || !lua_istable(L, 2)) return 0;
+
+    // Remember the Lua call site: the original's tag object carries a line
+    // number at +0x58 that [debugprint] prints (0x1400c8d77).
+    {
+        lua_Debug ar;
+        if (lua_getstack(L, 1, &ar) && lua_getinfo(L, "l", &ar) && ar.currentline > 0)
+            self->last_tag_line_ = ar.currentline;
+    }
 
     // element 1 of the array part is the tag name
     lua_rawgeti(L, 2, 1);

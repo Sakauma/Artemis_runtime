@@ -5,6 +5,7 @@
 // base64 / date / layer info / …) and the sysvals passthrough. `debug`
 // mirrors the ini DEBUG_MODE / DEBUG_LEVEL globals.
 #include "script/lua_engine.h"
+#include "script/asb_parser.h"
 #include "render/compositor.h"
 #include "log/logger.h"
 #include "util/save_storage.h"
@@ -267,10 +268,34 @@ bool LuaEngine::TagVarRaw(lua_State *L) {
 // level, data) into the debug console (0x1400c8c50). Our log is the console
 // equivalent; the level maps to the log severity.
 bool LuaEngine::TagDebugPrint(const std::string &tag, TagAttrs &m) {
+    // The original writes "%s(%d): %s" to the engine log (0x1400c8d7f):
+    // current script name, the tag object's +0x58 line (0x1400c8d77) and
+    // `data`; `level` only selects the log severity (0x1400c8d0d).
     const std::string data = m.count("data") ? m["data"] : "";
     const int level = m.count("level") ? std::atoi(m["level"].c_str()) : 0;
+    const std::string file = script_runner_ ? script_runner_->CurrentFile() : std::string();
     Log(level >= 2 ? kLogError : kLogInfo,
-        "debugprint(" + std::to_string(level) + "): " + data);
+        file + "(" + std::to_string(last_tag_line_) + "): " + data);
+    return true;
+}
+
+// [debugreload dialog=] — discard every loaded script and reload the current
+// one (0x1400c8dc0: clear the script container ctx+0xaf8, re-run the loader on
+// ctx+0xb70, then MessageBoxA unless dialog="0"). A host message box has no
+// portable equivalent, so the dialog arm writes the same notice to the log.
+bool LuaEngine::TagDebugReload(const std::string &tag, TagAttrs &m) {
+    if (!script_runner_) {
+        Log(kLogInfo, "debugreload: no script runner");
+        return true;
+    }
+    std::string error;
+    if (!script_runner_->ReloadCurrent(&error)) {
+        Log(kLogError, "debugreload: " + error);
+        return true;
+    }
+    const auto dlg = m.find("dialog");
+    if (dlg == m.end() || dlg->second != "0")
+        Log(kLogInfo, "debugreload: loaded scripts discarded; current script reloaded");
     return true;
 }
 
