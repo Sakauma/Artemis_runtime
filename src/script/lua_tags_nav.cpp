@@ -294,6 +294,44 @@ bool LuaEngine::TagAutoSave(const std::string &tag, TagAttrs &m) {
     return true;
 }
 
+// [skip allow=..] / [skip unread=..] — the engine's skip switch. The original
+// handler (HENPRI.exe 0x1400d4700) stores allow in ctx+0x48 (default on) and
+// unread in ctx+0x35b0, and allow=0 additionally forces the command/control
+// skip flags off, publishing s.status.commandskip / s.status.controlskip.
+// It does not advance anything itself: the message loop polls IsSkipping().
+bool LuaEngine::TagSkip(const std::string &tag, TagAttrs &m) {
+    const auto off = [](const std::string &v) { return v.size() == 1 && v[0] == '0'; };
+    if (m.count("allow")) skip_allowed_ = !off(m.at("allow"));
+    if (m.count("unread")) skip_unread_ = !off(m.at("unread"));
+    if (!skip_allowed_) {
+        sysvals_["status.commandskip"] = "0";
+        sysvals_["status.controlskip"] = "0";
+    }
+    return true;
+}
+
+// [voice …] plays like [seplay] and additionally records the tag for a later
+// replay; [/voice] only closes that record (HENPRI.exe 0x1400e4520 calls the
+// seplay handler first, 0x1400e45a0 is the record-only path). The record
+// table has no reader we could identify, so only the audible half is
+// implemented here and the replay half is deliberately absent.
+bool LuaEngine::TagVoice(const std::string &tag, TagAttrs &m) {
+    return TagAudio("seplay", m);
+}
+
+// [unison pass=.. id=.. appname=.. server=.. file=..] — the original syncs a
+// file with a server: `?mode=info` / `?mode=down` GETs plus a multipart POST
+// upload over a raw socket (handler 0x1400ca760 → 0x1401435c0). There is no
+// network stack in this engine and the script contract is the s.result
+// variable, so report failure and never open a socket.
+bool LuaEngine::TagUnison(const std::string &tag, TagAttrs &m) {
+    const std::string key = m["server"] + "|" + m["file"];
+    if (unison_seen_.insert(key).second)
+        Log(kLogInfo, "unison: no network on this host, refusing " + key);
+    sysvals_["result"] = "";
+    return true;
+}
+
 // [tag data="name,key,value,…"] — the engine's dynamic dispatch: the string
 // describes another tag. system/ui.asb *calltag uses it ([tag
 // data="$t.tagtext"]), which is how the framework's string-configured buttons

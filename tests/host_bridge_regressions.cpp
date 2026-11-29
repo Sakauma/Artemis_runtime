@@ -18,6 +18,7 @@
 #include "log/logger.h"
 #include "pack/pack_manager.h"
 #include "pack/sha1.h"
+#include "render/compositor.h"
 #include "script/lua_engine.h"
 
 #include <chrono>
@@ -208,6 +209,82 @@ int main() {
         Check(lua.autosave_state() == 0, "autosave ignores an unknown allow");
         Check(lua.DispatchTag("autosave", {}, false), "autosave without allow");
         Check(lua.autosave_state() == 0, "autosave without allow keeps the state");
+    }
+
+    // ---- /font pops the style [font] pushed (registry 0x1400cd850) --------
+    // The framework wraps temporary spans in font … /font (message.lua does it
+    // for the read-name colour). Without the pop the colour leaks into the
+    // next name on the same slot.
+    {
+        artc::Compositor compositor;
+        artc::LuaEngine text_lua;
+        Check(text_lua.Init(&packs, ini, "windows", 1280, 720, &compositor),
+              "lua init with a compositor");
+        Check(text_lua.DispatchTag("chgmsg", {{"id", "name"}}, false),
+              "chgmsg selects the name slot");
+        Check(text_lua.DispatchTag("font", {{"color", "FF0000"}}, false),
+              "font sets a colour");
+        const auto *a = text_lua.font_attrs("name");
+        Check(a && a->count("color") && a->at("color") == "FF0000",
+              "font stores the colour on the slot");
+        Check(text_lua.DispatchTag("/font", {}, false), "/font dispatches");
+        const auto *b = text_lua.font_attrs("name");
+        Check(!b || !b->count("color"), "/font pops the colour");
+        // stack=0 means "do not push": the frame from the previous font tag is
+        // still the top, so the pop restores the state before that tag (no
+        // colour) instead of the intermediate green.
+        Check(text_lua.DispatchTag("font", {{"color", "00FF00"}}, false),
+              "font sets a second colour");
+        Check(text_lua.DispatchTag("font", {{"color", "0000FF"}, {"stack", "0"}},
+                                   false),
+              "font with stack=0 does not push");
+        Check(text_lua.DispatchTag("/font", {}, false), "/font pops");
+        const auto *c = text_lua.font_attrs("name");
+        Check(!c || !c->count("color"),
+              "stack=0 leaves the earlier frame as the pop target");
+    }
+
+    // ---- skip: engine-level switch, no advancing --------------------------
+    {
+        Check(lua.DispatchTag("skip", {{"allow", "0"}}, false), "skip allow=0");
+        Check(lua.DoString("assert(e:var('s.status.commandskip') == '0', "
+                           "'commandskip=' .. tostring(e:var('s.status.commandskip')))",
+                           "check-commandskip"),
+              "skip allow=0 forces commandskip off");
+        Check(lua.DispatchTag("skip", {{"allow", "1"}}, false), "skip allow=1");
+        Check(lua.DispatchTag("skip", {{"unread", "1"}}, false), "skip unread=1");
+    }
+
+    // ---- voice / /voice: seplay plus an (unused) replay record ------------
+    {
+        artc::AudioChannels sounds2(audio_out);
+        artc::LuaEngine voice_lua;
+        Check(voice_lua.Init(&packs, ini, "windows", 1280, 720, nullptr,
+                             &audio_out, &sounds2),
+              "lua init for voice");
+        Check(voice_lua.DispatchTag("voice", {{"id", "3"}, {"file", ":se/v.ogg"},
+                                              {"time", "0"}}, false),
+              "voice dispatches");
+        Check(sounds2.IsPlaying("3"), "voice plays the SE like seplay");
+        Check(voice_lua.DispatchTag("/voice", {}, false), "/voice is inert");
+        Check(sounds2.IsPlaying("3"), "/voice does not stop the voice");
+    }
+
+    // ---- unison: network refused, script contract answered ---------------
+    {
+        Check(lua.DispatchTag("unison", {{"server", "example.com"},
+                                         {"file", "save.dat"}}, false),
+              "unison dispatches");
+        Check(lua.DoString("assert(e:var('s.result') == '', "
+                           "'s.result=' .. tostring(e:var('s.result')))",
+                           "check-unison"),
+              "unison answers an empty result without a network");
+    }
+
+    // ---- stubs that are stubs in the original too ------------------------
+    for (const char *stub : {"lua", "statusbar", "vibrate", "purchase", "trophy",
+                             "uidel"}) {
+        Check(lua.DispatchTag(stub, {}, false), std::string(stub) + " dispatches");
     }
 
     // ---- audio fade aliases (same handlers in the original registry) ------

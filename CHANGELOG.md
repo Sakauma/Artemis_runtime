@@ -27,13 +27,33 @@ All notable changes to this project are recorded here. The format follows
     which is what `system/ui.asb *calltag` uses.
 - `tests/host_bridge_regressions.cpp` pins all four; the suite is 36/36.
 
-- The engine's real tag table has **133 unique names**, not the 75 the four
-  contiguous string blobs suggest: each name is registered with a handler
-  function in a static initialiser. `tools/tag_registry.py` recovers that
-  map, and it shows ten groups of names sharing one handler. Six are now
-  registered here as genuine aliases: `sfadein`/`sfadeout`/`sefadein`/
-  `sefadeout` are `splay`/`sstop`/`seplay`/`sestop` (folded inside
-  `TagAudio`), `animedel` is `lydel`, and `linkreset` is `linkenable`.
+- The registry handlers were then read one by one (ENGINE-REVERSE.md §1.5.1
+  in the port workspace; four analysis notes cover ~1200 lines of evidence):
+  - `font` is not an in-place style setter: it copies the current FontDesc,
+    applies the attribute map, stores it back and pushes it on a per-slot
+    stack (`0x1400cd360`); `/font` pops it (`0x1400cd850`). The stack is now
+    implemented and `/font` is registered - the framework wraps temporary
+    spans in `font color=… /font`, so without the pop a read-name colour
+    leaked into the next name on the same slot.
+  - `skip` stores `allow` (default on) / `unread` and turns the command and
+    control skip flags off on `allow=0`; `voice` is `seplay` plus an unused
+    replay record while `/voice` only records; `unison` is a network sync and
+    is stubbed to answer `s.result = ""` without opening a socket.
+  - `lua`, `statusbar`, `vibrate`, `purchase` and `trophy` share one handler
+    that is literally `ret 0` in this build, so a no-op is the original
+    behaviour; `uidel` only removes a slider widget we do not have.
+  - Not implemented, but now specified instead of guessed: `avoid` is an
+    input-suppression overlay (not read-skip), `backloglayer` is the backlog
+    viewer config, `slider` is an engine-drawn two-layer widget, `ime` is real
+    IMM32 integration and `lysave` needs a per-layer snapshot API.
+- The engine's real tag table has **139 unique names** (six of them paired
+  `/name` tags), not the 75 the four contiguous string blobs suggest: each
+  name is registered with a handler function in a static initialiser.
+  `tools/tag_registry.py` recovers that map, and it shows ten groups of names
+  sharing one handler. Six are now registered here as genuine aliases:
+  `sfadein`/`sfadeout`/`sefadein`/`sefadeout` are `splay`/`sstop`/`seplay`/
+  `sestop` (folded inside `TagAudio`), `animedel` is `lydel`, and `linkreset`
+  is `linkenable`.
 
 ### Tooling
 

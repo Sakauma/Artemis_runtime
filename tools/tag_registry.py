@@ -105,7 +105,8 @@ def main():
             break
         name = cstr(va)
         handler = blocks[i + 1][1]
-        if not name or not re.fullmatch(r"[a-z][a-z0-9_/]{0,15}", name):
+        # Paired tags register with a leading slash (/voice, /font, ...).
+        if not name or not re.fullmatch(r"[a-z/][a-z0-9_/]{0,15}", name):
             continue
         if not in_text(handler):
             continue

@@ -168,11 +168,23 @@ LuaEngine::TagTable() {
         {"openbrowser", &LuaEngine::TagOpenBrowser},
         {"autosave", &LuaEngine::TagAutoSave},
         {"tag", &LuaEngine::TagTag},
+        // Semantics recovered from the registry handlers (ENGINE-REVERSE §1.5.1):
+        // lua/statusbar/vibrate/purchase/trophy share one handler that is a bare
+        // `ret 0` in this build, so a no-op is exactly the original behaviour;
+        // uidel only removes a slider widget (we have none).
+        {"lua", &LuaEngine::TagNoOp}, {"statusbar", &LuaEngine::TagNoOp},
+        {"vibrate", &LuaEngine::TagNoOp}, {"purchase", &LuaEngine::TagNoOp},
+        {"trophy", &LuaEngine::TagNoOp}, {"uidel", &LuaEngine::TagNoOp},
+        {"/voice", &LuaEngine::TagNoOp},
+        {"skip", &LuaEngine::TagSkip},
+        {"voice", &LuaEngine::TagVoice},
+        {"unison", &LuaEngine::TagUnison},
         // message-layer text pipeline
         {"caption", &LuaEngine::TagCaption},
         {"mouse", &LuaEngine::TagMouse},
         {"fontdefault", &LuaEngine::TagFontDefault},
         {"fontinit", &LuaEngine::TagFontInit},
+        {"/font", &LuaEngine::TagFontClose},
         {"font_close", &LuaEngine::TagFontClose},
         {"glyph", &LuaEngine::TagGlyph},
         {"chgmsg", &LuaEngine::TagChgMsg},

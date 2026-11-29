@@ -78,6 +78,21 @@ bool LuaEngine::TagFont(const std::string &tag, TagAttrs &m) {
         }
     }
     if (!msg_layer_.empty()) {
+        // [font] saves the slot's current style unless stack=0; [/font] pops
+        // it. The framework relies on this for temporary `color=` spans
+        // (system/msg/message.lua wraps each read-name print in font//font),
+        // so without the pop the read colour would leak into later names.
+        if (!(m.count("stack") && m.at("stack") == "0")) {
+            FontFrame frame;
+            frame.attrs = font_of_[msg_layer_];
+            const auto base = font_base_size_.find(msg_layer_);
+            if (base != font_base_size_.end()) {
+                frame.base_size = base->second;
+                frame.has_base = true;
+            }
+            frame.transient = font_size_transient_.count(msg_layer_) != 0;
+            font_stack_[msg_layer_].push_back(std::move(frame));
+        }
         const bool full_face = m.count("face") || m.count("width") || m.count("top");
         for (const auto& kv : merged) font_of_[msg_layer_][kv.first] = kv.second;
         if (full_face) {
@@ -119,13 +134,31 @@ bool LuaEngine::TagFontInit(const std::string &tag, TagAttrs &m) {
     // fontdefault values remain available after resetting current overrides.
     font_main_.clear();
     font_name_.clear();
-    if (!msg_layer_.empty()) font_of_.erase(msg_layer_);
+    if (!msg_layer_.empty()) {
+        font_of_.erase(msg_layer_);
+        font_stack_.erase(msg_layer_);
+    }
     return true;
 }
 
+// [/font] — restore the style [font] saved (HENPRI.exe 0x1400cd850 pops the
+// per-slot stack). Falling back to "erase the slot" keeps the old behaviour
+// when no frame was pushed (stack=0, or a stray close).
 bool LuaEngine::TagFontClose(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
-    if (!msg_layer_.empty()) font_of_.erase(msg_layer_);
+    if (msg_layer_.empty()) return true;
+    auto stack = font_stack_.find(msg_layer_);
+    if (stack != font_stack_.end() && !stack->second.empty()) {
+        FontFrame frame = std::move(stack->second.back());
+        stack->second.pop_back();
+        font_of_[msg_layer_] = std::move(frame.attrs);
+        if (frame.has_base) font_base_size_[msg_layer_] = frame.base_size;
+        else font_base_size_.erase(msg_layer_);
+        if (frame.transient) font_size_transient_[msg_layer_] = true;
+        else font_size_transient_.erase(msg_layer_);
+        return true;
+    }
+    font_of_.erase(msg_layer_);
     return true;
 }
 

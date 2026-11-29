@@ -193,6 +193,13 @@ public:
     // '0'/'1'/'2' and writes 0/1/2 into the engine context; any other value
     // leaves it unchanged).
     int autosave_state() const { return autosave_state_; }
+    // Read-only view of a message slot's current font attributes. [font]
+    // pushes the previous map and [/font] pops it, so this is what a pop
+    // restores; null when the slot has no style of its own.
+    const std::map<std::string, std::string> *font_attrs(const std::string &slot) const {
+        const auto it = font_of_.find(slot);
+        return it == font_of_.end() ? nullptr : &it->second;
+    }
 
     // Queue a completed tap. RunEnterFrame applies the script's input
     // overrides before hit-testing/dispatching it.
@@ -352,6 +359,9 @@ private:
     bool TagOpenBrowser(const std::string &tag, TagAttrs &m);
     bool TagAutoSave(const std::string &tag, TagAttrs &m);
     bool TagTag(const std::string &tag, TagAttrs &m);
+    bool TagSkip(const std::string &tag, TagAttrs &m);
+    bool TagVoice(const std::string &tag, TagAttrs &m);
+    bool TagUnison(const std::string &tag, TagAttrs &m);
     // audio (lua_tags_audio.cpp)
     bool TagAudio(const std::string &tag, TagAttrs &m);
     bool TagAllSoundStopRaw(lua_State *L);
@@ -564,6 +574,18 @@ private:
     // doubled in size for the rest of the scene.
     std::map<std::string, std::string> font_base_size_;   // slot -> declared size
     std::map<std::string, bool> font_size_transient_;      // slot -> override active
+    // [font …] pushes the slot's current style and [/font] pops it: the
+    // original keeps a font stack (HENPRI.exe 0x1400cd360 pushes unless
+    // stack=0, 0x1400cd850 pops), which is how a temporary `color=` span
+    // ends. The frame carries the size bookkeeping so a pop restores the
+    // sentence behaviour too.
+    struct FontFrame {
+        std::map<std::string, std::string> attrs;
+        std::string base_size;
+        bool has_base = false;
+        bool transient = false;
+    };
+    std::map<std::string, std::vector<FontFrame>> font_stack_;  // slot -> frames
     std::map<std::string, std::string> font_main_;   // widest visible area
     std::map<std::string, std::string> font_name_;   // small visible area
     std::map<std::string, std::string> font_defaults_; // [fontdefault]
@@ -583,6 +605,9 @@ private:
     std::function<void(const std::string &)> browser_handler_;  // [openbrowser]
     std::set<std::string> callnative_seen_;   // module!method already reported
     int autosave_state_ = 0;                  // [autosave allow=0|1|2]
+    bool skip_allowed_ = true;                // [skip allow=0] (default on)
+    bool skip_unread_ = false;                // [skip unread=1]
+    std::set<std::string> unison_seen_;       // server|file already reported
     int dynamic_tag_depth_ = 0;               // [tag data=…] recursion guard
     AsbRunner* script_runner_ = nullptr; // host owns the runner
     std::deque<std::pair<std::string,
