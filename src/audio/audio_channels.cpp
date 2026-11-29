@@ -16,6 +16,7 @@ bool AudioChannels::Play(const std::string& channel, const std::string& file,
     time = std::max(time, 0);
     const std::string key = "track:" + std::to_string(++serial_);
     // Retain the current track if opening its replacement fails.
+    known_[channel] = true;
     const int initial = static_cast<int>(std::lround(gain * ScaleFor(channel)));
     if (!output_.Play(key, file, loop, time > 0 ? 0 : initial)) return false;
     Stop(channel, crossfade ? time : 0, now);

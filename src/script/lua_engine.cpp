@@ -2217,14 +2217,38 @@ void LuaEngine::UpdateEmotes() {
 // KrKr2-Next: setonsoundfinish callbacks — the framework registers
 // `sesys_voiceend` etc. after seplay; fire each once its voice has ended.
 void LuaEngine::PollSoundFinish() {
-    if (onsoundfinish_.empty()) return;
-    std::vector<std::pair<std::string, std::string>> due;
-    for (const auto &kv : onsoundfinish_) {
-        if (!sounds_ || !sounds_->IsPlaying(kv.first)) due.push_back(kv);
+    if (onsoundfinish_.empty() || !sounds_) return;
+    const char kBgmKey[] = "\x01bgm";
+    std::vector<std::pair<std::string, std::map<std::string, std::string>>> due;
+    for (auto it = onsoundfinish_.begin(); it != onsoundfinish_.end();) {
+        const std::string watch = it->first == kBgmKey ? "bgm" : it->first;
+        // The source callback only fires when the channel actually played and
+        // then ended; an armed id that never started must not fire (the old
+        // polling fired on the very next frame for an unknown id).
+        if (sounds_->IsPlaying(watch)) {
+            soundfinish_seen_.insert(it->first);
+            ++it;
+            continue;
+        }
+        if (!soundfinish_seen_.count(it->first)) { ++it; continue; }
+        soundfinish_seen_.erase(it->first);
+        due.emplace_back(it->first, it->second);
+        it = onsoundfinish_.erase(it);
     }
-    for (const auto &kv : due) {
-        onsoundfinish_.erase(kv.first);
-        CallEvent(kv.second, {{"id", kv.first}}, true);
+    for (const auto &d : due) {
+        const auto &attrs = d.second;
+        std::vector<std::pair<std::string, std::string>> params(attrs.begin(), attrs.end());
+        const auto fn = attrs.find("function");
+        const auto call = attrs.find("call");
+        if (fn != attrs.end() && !fn->second.empty()) {
+            CallEvent(fn->second, params, true);
+        } else if (call != attrs.end() && !call->second.empty() && attrs.count("file")) {
+            // call=1 + file/label: run that ASB label (bgmsw.lua's handler).
+            const auto label = attrs.find("label");
+            DispatchTag("call", {{"file", attrs.at("file")},
+                                 {"label", label == attrs.end() ? std::string() : label->second}},
+                        false);
+        }
     }
 }
 

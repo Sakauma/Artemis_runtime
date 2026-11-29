@@ -193,6 +193,13 @@ public:
     void SetBrowserHandler(std::function<void(const std::string &url)> cb) {
         browser_handler_ = std::move(cb);
     }
+    // [exec command=fullscreen|minimize|…] — window commands are the host's
+    // business: the original toggles the window (0x1400c29e0) or minimizes it
+    // (ShowWindow SW_MINIMIZE/SW_RESTORE). A host without a window leaves the
+    // handler unset and the command is logged and dropped.
+    void SetWindowCommandHandler(std::function<void(const std::string &cmd)> cb) {
+        window_command_handler_ = std::move(cb);
+    }
     // [autosave allow=0|1|2] state: the original stores a three-valued mode
     // (HENPRI.exe handler 0x1400ca2d0 compares the single byte against
     // '0'/'1'/'2' and writes 0/1/2 into the engine context; any other value
@@ -534,7 +541,11 @@ private:
     bool se_wait_ = false;
     std::string wait_se_key_;
     // KrKr2-Next: setonsoundfinish {id, function} — fired once the voice ends.
-    std::map<std::string, std::string> onsoundfinish_;
+    // [setonsoundfinish] — the whole tag table is the event (the original
+    // packs attrs into an event object), keyed by SE id or the BGM slot
+    // (kSoundFinishBgm). A channel must exist before it can be armed.
+    std::map<std::string, std::map<std::string, std::string>> onsoundfinish_;
+    std::set<std::string> soundfinish_seen_;   // channel observed playing
     // A [trans] tag began a transition; its following wait gates on animation.
     bool transition_wait_ = false;
     // audio backend (splay/seplay/voplay) — non-owning (EngineContext owns)
@@ -607,6 +618,7 @@ private:
     std::function<void(const std::string &, const std::string &)> call_handler_;
     std::function<void(const std::string &)> stop_handler_;
     std::function<void(const std::string &)> browser_handler_;  // [openbrowser]
+    std::function<void(const std::string &)> window_command_handler_;
     std::set<std::string> callnative_seen_;   // module!method already reported
     int autosave_state_ = 0;                  // [autosave allow=0|1|2]
     bool skip_allowed_ = true;                // [skip allow=0] (default on)

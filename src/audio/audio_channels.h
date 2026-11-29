@@ -27,6 +27,9 @@ public:
     void Fade(const std::string& channel, int gain, int time_ms, double now_ms);
     void Pan(const std::string& channel, int pan, int time_ms, double now_ms);
     bool IsPlaying(const std::string& channel) const;
+    // True once the channel has been used at least once — the original's
+    // channel table, which [setonsoundfinish] requires before arming.
+    bool HasChannel(const std::string& channel) const { return known_.count(channel) != 0; }
     void Update(double now_ms);
     // Drop all channel state (the [alldelete] tag): stop nothing at the output
     // — the caller does Audio::StopAll — and forget voices/current files so
@@ -51,6 +54,7 @@ private:
     std::function<float(const std::string&)> scale_provider_;
     uint64_t serial_ = 0;
     std::map<std::string, Voice> voices_;
+    std::map<std::string, bool> known_;
     std::map<std::string, std::string> current_;
 };
 

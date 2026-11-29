@@ -251,6 +251,21 @@ struct Engine {
             if (hidden) [NSCursor hide];
             else [NSCursor unhide];
         });
+        // [exec command=fullscreen|minimize] — window commands. The original
+        // toggles fullscreen and minimizes/restores the window; on macOS those
+        // are NSWindow operations on the main thread.
+        ctx->lua().SetWindowCommandHandler([](const std::string &cmd) {
+            artc::Log(artc::kLogInfo, std::string("mac host: window command -> ") + cmd);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!g_main_window) return;
+                if (cmd == "fullscreen") {
+                    [g_main_window toggleFullScreen:nil];
+                } else if (cmd == "minimize") {
+                    if ([g_main_window isMiniaturized]) [g_main_window deminiaturize:nil];
+                    else [g_main_window miniaturize:nil];
+                }
+            });
+        });
         // [openbrowser] — the original hands the URL to the Windows shell. The
         // framework only produces http(s) links (auth page, tweet button,
         // configured link button), so anything else is refused rather than

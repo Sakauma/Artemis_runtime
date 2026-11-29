@@ -406,6 +406,72 @@ int main() {
               "the empty-stack /chgmsg kept the current layer");
     }
 
+    // ---- exec window commands go to the host ---------------------------
+    {
+        artc::LuaEngine win;
+        Check(win.Init(&packs, ini, "windows", 1280, 720), "lua init for window commands");
+        std::vector<std::string> cmds;
+        win.SetWindowCommandHandler([&cmds](const std::string &c) { cmds.push_back(c); });
+        Check(win.DispatchTag("exec", {{"command", "fullscreen"}}, false), "exec fullscreen");
+        Check(win.DispatchTag("exec", {{"command", "minimize"}}, false), "exec minimize");
+        Check(cmds.size() == 2 && cmds[0] == "fullscreen" && cmds[1] == "minimize",
+              "window commands reach the host handler");
+        Check(win.DispatchTag("exec", {{"command", "automode"}, {"mode", "0"}}, false),
+              "automode still handled in-engine");
+        Check(cmds.size() == 2, "automode is not a window command");
+    }
+
+    // ---- setonsoundfinish: full tag table, armed only for live channels --
+    // The original attaches the whole tag table to the sound source
+    // (0x1400df0c0 / 0x1400ae4b0) and ignores an id that never existed; the
+    // old polling fired on the next frame for any unknown id and dropped the
+    // extra attributes (se.lua's voice chain reads p.fl / p.md / p.ct).
+    {
+        SilentAudio out;
+        artc::AudioChannels snd(out);
+        artc::LuaEngine sf;
+        Check(sf.Init(&packs, ini, "windows", 1280, 720, nullptr, &out, &snd),
+              "lua init for sound finish");
+        Check(sf.DoString("soundDone = {};\n"
+                          "function onSoundDone(e, p)\n"
+                          "  soundDone[#soundDone+1] = tostring(p.id)..':'..tostring(p.fl)\n"
+                          "end", "sound-finish-handler"),
+              "define the sound-finish handler");
+        Check(sf.DispatchTag("setonsoundfinish", {{"id", "9"}, {"handler", "calllua"},
+                                                  {"function", "onSoundDone"}}, false),
+              "arm an unknown id");
+        sf.RunEnterFrame();
+        Check(sf.DoString("assert(#soundDone == 0, 'n=' .. #soundDone)", "check-unknown"),
+              "an id that never played does not fire");
+        Check(sf.DispatchTag("seplay", {{"id", "5"}, {"file", ":se/x.ogg"},
+                                        {"time", "0"}}, false),
+              "play SE 5");
+        Check(sf.DispatchTag("setonsoundfinish", {{"id", "5"}, {"handler", "calllua"},
+                                                  {"function", "onSoundDone"},
+                                                  {"fl", "voice"}}, false),
+              "arm SE 5 with extra attributes");
+        sf.RunEnterFrame();
+        Check(sf.DoString("assert(#soundDone == 0, 'n=' .. #soundDone)", "check-still"),
+              "a playing channel does not fire");
+        Check(sf.DispatchTag("sestop", {{"id", "5"}, {"time", "0"}}, false), "stop SE 5");
+        sf.RunEnterFrame();
+        Check(sf.DoString("assert(#soundDone == 1 and soundDone[1] == '5:voice', "
+                          "'d=' .. tostring(soundDone[1]))", "check-fired"),
+              "the event carries the whole tag table");
+        // delonsoundfinish removes the armed event.
+        Check(sf.DispatchTag("seplay", {{"id", "6"}, {"file", ":se/y.ogg"},
+                                        {"time", "0"}}, false),
+              "play SE 6");
+        Check(sf.DispatchTag("setonsoundfinish", {{"id", "6"}, {"handler", "calllua"},
+                                                  {"function", "onSoundDone"}}, false),
+              "arm SE 6");
+        Check(sf.DispatchTag("delonsoundfinish", {{"id", "6"}}, false), "disarm SE 6");
+        Check(sf.DispatchTag("sestop", {{"id", "6"}, {"time", "0"}}, false), "stop SE 6");
+        sf.RunEnterFrame();
+        Check(sf.DoString("assert(#soundDone == 1, 'n=' .. #soundDone)", "check-disarm"),
+              "delonsoundfinish cancels the event");
+    }
+
     // ---- wait: video= completes immediately when no movie is live, and
     // input=2 is "skip-mode only" (not click-skippable, no-op while skipping)
     // ----------------------------------------------------------------------

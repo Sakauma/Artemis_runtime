@@ -7,6 +7,7 @@
 // handler kinds without dedicated engine state (backlog / commandskip /
 // controlskip / dirchg / hide / windowbutton ...).
 #include "script/lua_engine.h"
+#include "audio/audio_channels.h"
 #include "log/logger.h"
 #include <cstdlib>
 #include <sstream>
@@ -61,7 +62,19 @@ bool LuaEngine::TagExecAutoMode(const std::string &tag, TagAttrs &m) {
         return true;
     }
     // Window/system commands (fullscreen/hide/minimize/rclick/backlog) are
-    // host concerns; leave them to the host instead of pretending.
+    // host concerns. The original toggles fullscreen (0x1400c29e0) and
+    // minimizes/restores the window (ShowWindow 6/9); hand them to the host.
+    if (cmd->second == "fullscreen" || cmd->second == "minimize" ||
+        cmd->second == "hide" || cmd->second == "rclick" ||
+        cmd->second == "backlog") {
+        if (window_command_handler_) {
+            window_command_handler_(cmd->second);
+            return true;
+        }
+        Log(kLogInfo, "exec: window command \"" + cmd->second +
+                          "\" has no host handler");
+        return true;
+    }
     return false;
 }
 
@@ -141,16 +154,31 @@ bool LuaEngine::TagCallLua(const std::string &tag, TagAttrs &m) {
     return true;
 }
 
-// KrKr2-Next: setonsoundfinish {id, function} — fired once the voice ends.
+// [setonsoundfinish]/[delonsoundfinish] — the original packs the *whole* tag
+// table into an event object and attaches it to the sound source
+// (0x1400df0c0 / 0x1400ae4b0): an id selects an SE channel, no id binds the
+// BGM slot. Arming an id that has never existed is a no-op (0x1400dfeb9), and
+// the event dispatches through `handler`/`function` or `call`+`file`/`label`.
+namespace {
+const char kSoundFinishBgm[] = "\x01bgm";
+} // namespace
+
 bool LuaEngine::TagSoundFinish(const std::string &tag, TagAttrs &m) {
-    if (!compositor_) return false;
-    const std::string sid = m["id"];
-    if (!sid.empty()) {
-        if (tag == "setonsoundfinish" && !m["function"].empty())
-            onsoundfinish_[sid] = m["function"];
-        else
-            onsoundfinish_.erase(sid);
+    if (!sounds_) return true;
+    const auto id = m.find("id");
+    const std::string key = (id == m.end() || id->second.empty())
+                                ? std::string(kSoundFinishBgm)
+                                : id->second;
+    const std::string watch = key == kSoundFinishBgm ? "bgm" : key;
+    if (tag == "delonsoundfinish") {
+        onsoundfinish_.erase(key);
+        soundfinish_seen_.erase(key);
+        return true;
     }
+    // The channel table must already have the id (0x1400e0b09 / 0x1400dfeb9).
+    if (watch != "bgm" && !sounds_->HasChannel(key)) return true;
+    onsoundfinish_[key] = {m.begin(), m.end()};
+    if (sounds_->IsPlaying(watch)) soundfinish_seen_.insert(key);
     return true;
 }
 
