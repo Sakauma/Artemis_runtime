@@ -39,6 +39,36 @@ struct CheckpointFlow {
 using CheckpointScopes =
     std::vector<std::vector<std::pair<std::string, std::pair<bool, std::string>>>>;
 
+// [backloglayer] model state. The original persists the four config bytes in
+// the save root (fields 0x3e/0x34/0x3d/0x11) and the pages through the model's
+// own ISerializable (CPage = 4 floats + annotation); the port's CPU UI also
+// needs the page text/font, so those are stored as an extension.
+struct CheckpointBacklogPage {
+    float rect[4] = {0, 0, 0, 0};
+    std::string annotation;
+    std::string text;
+    float offset = 0;
+    std::map<std::string, std::string> font;
+    bool operator==(const CheckpointBacklogPage& other) const {
+        return rect[0] == other.rect[0] && rect[1] == other.rect[1] &&
+               rect[2] == other.rect[2] && rect[3] == other.rect[3] &&
+               annotation == other.annotation && text == other.text &&
+               offset == other.offset && font == other.font;
+    }
+};
+struct CheckpointBacklog {
+    std::string layer_id = "backlog";
+    bool write = true;
+    bool include_font = true;
+    bool allow = false;
+    std::vector<CheckpointBacklogPage> pages;
+    bool operator==(const CheckpointBacklog& other) const {
+        return layer_id == other.layer_id && write == other.write &&
+               include_font == other.include_font && allow == other.allow &&
+               pages == other.pages;
+    }
+};
+
 struct CheckpointV2 {
     VariableBank variables;
     CheckpointFlow flow;
@@ -48,6 +78,8 @@ struct CheckpointV2 {
     // load restores BGM and SE; the original keeps the same tags in its save
     // object and replays them with r8b=1 (0x140121330).
     std::vector<SavedCommand> audio;
+    // Optional trailing section (older saves lack it), like `audio`.
+    CheckpointBacklog backlog;
 };
 
 inline bool operator==(const CheckpointWait& a, const CheckpointWait& b) {

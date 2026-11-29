@@ -2604,6 +2604,19 @@ bool LuaEngine::SaveSnapshot(const std::string& file) {
         Log(kLogError,"save: unsupported scene state: "+error);return false;
     }
     CaptureAudioCheckpoint(checkpoint.audio);
+    checkpoint.backlog.layer_id = backlog_layer_id_;
+    checkpoint.backlog.write = backlog_write_;
+    checkpoint.backlog.include_font = backlog_include_font_;
+    checkpoint.backlog.allow = backlog_allow_;
+    for (const auto &page : backlog_pages_) {
+        CheckpointBacklogPage saved;
+        for (int i = 0; i < 4; ++i) saved.rect[i] = page.rect[i];
+        saved.annotation = page.annotation;
+        saved.text = page.text;
+        saved.offset = page.offset;
+        saved.font = page.font;
+        checkpoint.backlog.pages.push_back(std::move(saved));
+    }
     for(const auto& layer:lyevents_) for(const auto& event:layer.second) {
         const auto& entry=event.second;
         SavedCommand command{"lyevent",{entry.attrs.begin(),entry.attrs.end()}};
@@ -2684,6 +2697,26 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
         videos_.clear();emotes_.clear();if(audio_)audio_->StopAll();if(sounds_)sounds_->Reset();
         onsoundfinish_.clear();sliders_.clear();slider_drag_.clear();
         pending_click_=false;drag_id_.clear();lyevents_.clear();
+        // [backloglayer]: restore the four config values and the page model;
+        // the viewer starts closed (a load replaces the model, 0x1401415e2).
+        backlog_layer_id_ = checkpoint.backlog.layer_id;
+        backlog_write_ = checkpoint.backlog.write;
+        backlog_include_font_ = checkpoint.backlog.include_font;
+        backlog_allow_ = checkpoint.backlog.allow;
+        backlog_pages_.clear();
+        for (const auto &saved : checkpoint.backlog.pages) {
+            BacklogPage page;
+            for (int i = 0; i < 4; ++i) page.rect[i] = saved.rect[i];
+            page.annotation = saved.annotation;
+            page.text = saved.text;
+            page.offset = saved.offset;
+            page.font = saved.font;
+            backlog_pages_.push_back(std::move(page));
+        }
+        backlog_bound_ = false;
+        backlog_displayed_min_ = -1;
+        backlog_displayed_max_ = -1;
+        backlog_scroll_ = 0;
         if(script_runner_)script_runner_->DiscardFlow();
         ClearVarScopes();
         var_scopes_=checkpoint.scopes;

@@ -65,7 +65,7 @@ bool LuaEngine::TagExecAutoMode(const std::string &tag, TagAttrs &m) {
         // raises [setonbacklogin] (0x1400c129a). This port's backlog is a Lua
         // view, so the tag only signals the event; the host hook is optional.
         if (window_command_handler_) window_command_handler_(cmd->second);
-        NotifySetonEvent("setonbacklogin");
+        OpenBacklogViewer();   // also raises setonbacklogin
         return true;
     }
     if (cmd->second == "fullscreen" || cmd->second == "minimize" ||

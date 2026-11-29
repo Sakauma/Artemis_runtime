@@ -690,6 +690,89 @@ int main() {
               "clear is ignored while the viewer displays a page");
         Check(bl.DispatchTag("backloglayer", {{"bind", "0"}}, false), "unbind the model");
         Check(!bl.BacklogBound(), "the model reports unbound");
+
+        // rp backlog= overrides the global write once; the annotation comes
+        // from the system variable s.backlog.annotation (0x1400cce74).
+        Check(bl.DispatchTag("backloglayer", {{"write", "1"}, {"includefont", "1"}},
+                             false), "restore write/font capture");
+        const size_t base = bl.BacklogPageCount();
+        Check(bl.DoString("e:tag{'var', name='s.backlog.annotation', data='ann0'};"
+                          "e:tag{'chgmsg', id='msg'}; e:tag{'print', data='OFF'};"
+                          "e:tag{'rp', backlog='0'}", "backlog-rp-off"),
+              "record a page with rp backlog=0");
+        Check(bl.BacklogPageCount() == base, "rp backlog=0 skips the page");
+        Check(bl.DoString("e:tag{'chgmsg', id='msg'}; e:tag{'print', data='ON'};"
+                          "e:tag{'rp', backlog='1'}", "backlog-rp-on"),
+              "record a page with rp backlog=1");
+        Check(bl.BacklogPageCount() == base + 1, "rp backlog=1 records the page");
+        Check(bl.BacklogPageAnnotation(base) == "ann0",
+              "the page annotation comes from s.backlog.annotation");
+
+        // The page ring keeps a stable maximum of 101 pages (0x14011e50d):
+        // before each append, more than 100 pages evicts the oldest.
+        Check(bl.DispatchTag("backloglayer", {{"bind", "0"}, {"clear", "1"}}, false),
+              "clear before the ring test");
+        Check(bl.BacklogPageCount() == 0, "the ring test starts empty");
+        Check(bl.DoString("for i=1,102 do e:tag{'chgmsg', id='msg'};"
+                          "e:tag{'print', data='P'..i}; e:tag{'rp'} end",
+                          "backlog-ring"), "record 102 pages");
+        Check(bl.BacklogPageCount() == 101, "the page ring stops at 101 pages");
+        Check(bl.BacklogPageText(0) == "P2" && bl.BacklogPageText(100) == "P102",
+              "the oldest page is evicted first");
+    }
+
+    // ---- backloglayer: bind with no pages, [backlog] config, viewer ------
+    {
+        artc::LuaEngine bl2;
+        bl2.Init(&packs, ini, "windows", 1280, 720);
+        Check(bl2.DispatchTag("backloglayer", {{"bind", "1"}}, false),
+              "bind on an empty model");
+        Check(!bl2.BacklogBound(), "bind with no pages is a no-op");
+        // [backlog] configures the viewer (0x1400d4c00): allow/ctx+0x37f2,
+        // includefont/ctx+0x37f1, messagelayer/ctx+0x37d0, and clear without
+        // the displayed-page gate.
+        Check(bl2.DispatchTag("backlog", {{"allow", "1"}, {"includefont", "0"},
+                                          {"messagelayer", "blog2"}}, false),
+              "configure the viewer");
+        Check(bl2.BacklogAllow() && !bl2.BacklogIncludeFont() &&
+              bl2.BacklogLayerId() == "blog2", "the backlog config is applied");
+        bl2.SetBacklogViewState(0, 0, 5);
+        Check(bl2.BacklogDisplayedMin() == 0, "seed a displayed page");
+        Check(bl2.DispatchTag("backlog", {{"clear", "1"}}, false), "backlog clear");
+        Check(bl2.BacklogPageCount() == 0,
+              "backlog clear ignores the displayed-page gate");
+
+        // Viewer transitions: open on the last page, Navigate reports the
+        // boundary (true = the caller closes the viewer), close resets.
+        artc::Compositor viewer_comp;
+        viewer_comp.Init(1280, 720);
+        artc::LuaEngine bv;
+        bv.Init(&packs, ini, "windows", 1280, 720, &viewer_comp);
+        Check(bv.DoString("for i=1,3 do e:tag{'chgmsg', id='msg'};"
+                          "e:tag{'print', data='V'..i}; e:tag{'rp'} end",
+                          "backlog-viewer-pages"), "record three pages");
+        Check(bv.OpenBacklogViewer(), "open the viewer");
+        Check(bv.BacklogViewerOpen() && bv.BacklogDisplayedMin() == 2,
+              "the viewer opens on the last page");
+        Check(bv.BacklogNavigate(false, true),
+              "navigating next at the last page is a boundary");
+        Check(!bv.BacklogViewerOpen(), "a boundary closes the viewer");
+        Check(bv.OpenBacklogViewer() && bv.BacklogDisplayedMin() == 2, "reopen the viewer");
+        Check(!bv.BacklogNavigate(true, false) && bv.BacklogDisplayedMin() == 1,
+              "navigate back moves the cursor");
+        Check(!bv.BacklogNavigate(true, false) && bv.BacklogDisplayedMin() == 0,
+              "navigate back to the first page");
+        Check(bv.BacklogNavigate(true, false),
+              "navigating back at the first page is a boundary");
+        Check(!bv.BacklogViewerOpen(), "the first-page boundary also closes the viewer");
+        Check(bv.OpenBacklogViewer(), "reopen for the next-page walk");
+        Check(!bv.BacklogNavigate(true, false) && bv.BacklogDisplayedMin() == 1,
+              "step back for the next-page walk");
+        Check(!bv.BacklogNavigate(false, true) && bv.BacklogDisplayedMin() == 2,
+              "navigate next reaches the last page");
+        bv.CloseBacklogViewer();
+        Check(!bv.BacklogViewerOpen() && bv.BacklogDisplayedMin() == -1,
+              "closing the viewer resets the displayed window");
     }
 
     // ---- ime: host text-input session, state 4 and varname writeback -----

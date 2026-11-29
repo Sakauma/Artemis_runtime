@@ -291,7 +291,7 @@ bool LuaEngine::TagRp(const std::string &tag, TagAttrs &m) {
     if (!compositor_ || msg_layer_.empty()) return false;
     // The page boundary finalizes the finished message page into the backlog
     // model before the layer text is cleared (0x1400ccd40 → 0x14011e3c0).
-    AppendBacklogPage();
+    AppendBacklogPage(m);
     msg_text_.erase(msg_layer_);
     compositor_->SetText(msg_layer_, "", 40, 0xffffff);
     // An `rp` print item repositions the replacement layer (0x1400b6b3b).

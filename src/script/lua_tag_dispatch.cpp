@@ -153,7 +153,7 @@ LuaEngine::TagTable() {
         // their UI, so store nothing and let the script continue instead of
         // dispatching them as unknown.
         {"scein", &LuaEngine::TagNoOp},          {"sceout", &LuaEngine::TagNoOp},
-        {"backlog", &LuaEngine::TagNoOp},         {"alreadyread", &LuaEngine::TagNoOp},
+        {"backlog", &LuaEngine::TagBacklog},      {"alreadyread", &LuaEngine::TagNoOp},
         {"backloglayer", &LuaEngine::TagBacklogLayer},
         {"writebacklog", &LuaEngine::TagWriteBacklog}, {"rclick", &LuaEngine::TagNoOp},
         {"sysshow", &LuaEngine::TagNoOp},         {"syshide", &LuaEngine::TagNoOp},

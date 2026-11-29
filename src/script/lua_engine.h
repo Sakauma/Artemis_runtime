@@ -492,6 +492,9 @@ private:
     // [ime type=field] 0x1400d3a30: opens a host text-input session, parks the
     // interpreter at wait state 4 and writes the variable named by `varname`.
     bool TagIme(const std::string &tag, TagAttrs &m);
+    // [backlog] 0x1400d4c00: viewer configuration (allow / includefont /
+    // messagelayer / clear); `clear` here is not gated by the displayed page.
+    bool TagBacklog(const std::string &tag, TagAttrs &m);
     bool TagRuby(const std::string &tag, TagAttrs &m);
     bool TagRubyEnd(const std::string &tag, TagAttrs &m);
     bool TagPrint(const std::string &tag, TagAttrs &m);
@@ -766,10 +769,12 @@ private:
     // boundary from [rp] (0x1400ccd40 → 0x14011e3c0), gated by `write` and
     // carrying the slot's font attributes when `includefont` is on.
     struct BacklogPage {
-        std::string text;
-        std::string annotation;
-        std::string layer;
-        float offset = 0;
+        float rect[4] = {0, 0, 0, 0};   // CPage +0x08..0x14 (saved fields 0-3)
+        std::string annotation;         // +0x28 (saved field 4)
+        float offset = 0;               // +0x58 (get_page_offset, truncated)
+        bool has_renderable = false;    // ≈ CPage +0x48 non-null
+        std::string text;               // port extension (the engine page has no text)
+        std::string layer;              // port extension
         std::map<std::string, std::string> font;   // when includefont=1
     };
     // [backloglayer] model state (original: ctx+0xc0, created with the
@@ -779,11 +784,13 @@ private:
     bool backlog_write_ = true;                  // ctx+0x37f0
     bool backlog_include_font_ = true;           // ctx+0x37f1
     bool backlog_bound_ = false;
+    bool backlog_allow_ = false;                 // ctx+0x37f2 ([backlog allow])
     int backlog_displayed_min_ = -1;             // ctx+0xc0 +0x3a4
     int backlog_displayed_max_ = -1;             // +0x3a8
-    int backlog_scroll_max_ = 0;                 // +0x3ac (truncated float)
+    float backlog_scroll_ = 0;                   // +0x3ac is a float
     float backlog_margin_[3] = {0, 0, 0};        // +0x398/+0x39c/+0x3a0
-    void AppendBacklogPage();                    // rp page boundary
+    void AppendBacklogPage(const TagAttrs &rp_attrs);  // rp page boundary
+    void ResetBacklogView();                     // model 0x14011f400
     static bool BacklogFlag(const std::string &value);  // != single "0"
     // [ime] session state: one at a time (a second [ime] replaces the first,
     // 0x1400d3dc8-0x1400d3ddb). state 4's entry backs the previous interpreter
@@ -935,10 +942,26 @@ public:
         return slot >= 0 && slot < 3 ? backlog_margin_[slot] : 0.0f;
     }
     const std::string &BacklogLayerId() const { return backlog_layer_id_; }
+    bool BacklogWrite() const { return backlog_write_; }
+    bool BacklogIncludeFont() const { return backlog_include_font_; }
+    bool BacklogAllow() const { return backlog_allow_; }
+    int BacklogDisplayedMin() const { return backlog_displayed_min_; }
+    int BacklogDisplayedMax() const { return backlog_displayed_max_; }
+    float BacklogScroll() const { return backlog_scroll_; }
     void SetBacklogViewState(int displayed_min, int displayed_max, int scroll_max) {
         backlog_displayed_min_ = displayed_min;
         backlog_displayed_max_ = displayed_max;
-        backlog_scroll_max_ = scroll_max;
+        backlog_scroll_ = static_cast<float>(scroll_max);
+    }
+    // Engine-viewer equivalents (the original viewer lives in C++ and opens on
+    // input command 5 / mode 6; this port exposes the same model transitions so
+    // a host or the framework can drive them).
+    bool OpenBacklogViewer();      // SetView 0x14011f210: display the last page
+    void CloseBacklogViewer();     // model reset 0x14011f400
+    bool BacklogNavigate(bool back, bool next);  // 0x14011f550: true = boundary
+    bool BacklogViewerOpen() const { return backlog_bound_; }
+    const BacklogPage *BacklogPageAt(size_t i) const {
+        return i < backlog_pages_.size() ? &backlog_pages_[i] : nullptr;
     }
     // Window-button events (close=0, maximize/restore=1, minimize=2): fires the
     // [setonwindowbutton button=N] handler, applies the [avoid] windowbutton

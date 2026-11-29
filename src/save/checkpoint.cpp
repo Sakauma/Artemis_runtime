@@ -289,18 +289,76 @@ bool GetScene(Reader& in, std::vector<SavedCommand>& scene) {
     return in.Done();
 }
 
+bool PutBacklog(std::vector<uint8_t>& out, const CheckpointBacklog& backlog,
+               std::string& error) {
+    if (!PutString(out, backlog.layer_id, error)) return false;
+    PutBool(out, backlog.write);
+    PutBool(out, backlog.include_font);
+    PutBool(out, backlog.allow);
+    if (backlog.pages.size() > kMaxItems) return Fail(error, "too many backlog pages");
+    Put32(out, static_cast<uint32_t>(backlog.pages.size()));
+    for (const auto& page : backlog.pages) {
+        for (float value : page.rect) {
+            if (!std::isfinite(value)) return Fail(error, "non-finite backlog rect");
+            PutDouble(out, value);
+        }
+        if (!PutString(out, page.annotation, error) ||
+            !PutString(out, page.text, error)) return false;
+        if (!std::isfinite(page.offset)) return Fail(error, "non-finite backlog offset");
+        PutDouble(out, page.offset);
+        if (page.font.size() > kMaxItems) return Fail(error, "too many backlog font attrs");
+        Put32(out, static_cast<uint32_t>(page.font.size()));
+        for (const auto& attr : page.font) {
+            if (!PutString(out, attr.first, error) || !PutString(out, attr.second, error))
+                return false;
+        }
+    }
+    return true;
+}
+
+bool GetBacklog(Reader& in, CheckpointBacklog& backlog) {
+    if (!in.String(backlog.layer_id) || !in.Bool(backlog.write) ||
+        !in.Bool(backlog.include_font) || !in.Bool(backlog.allow)) return false;
+    uint32_t count = 0;
+    if (!in.Count(count)) return false;
+    backlog.pages.clear();
+    backlog.pages.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        CheckpointBacklogPage page;
+        for (float& value : page.rect) {
+            double encoded = 0;
+            if (!in.Double(encoded)) return false;
+            value = static_cast<float>(encoded);
+        }
+        if (!in.String(page.annotation) || !in.String(page.text)) return false;
+        double offset = 0;
+        if (!in.Double(offset)) return false;
+        page.offset = static_cast<float>(offset);
+        uint32_t attrs = 0;
+        if (!in.Count(attrs)) return false;
+        for (uint32_t a = 0; a < attrs; ++a) {
+            std::string key, value;
+            if (!in.String(key) || !in.String(value)) return false;
+            page.font.emplace(std::move(key), std::move(value));
+        }
+        backlog.pages.push_back(std::move(page));
+    }
+    return in.Done();
+}
+
 } // namespace
 
 bool EncodeCheckpointV2(const CheckpointV2& input, std::vector<uint8_t>& output,
                         std::string& error) {
     error.clear();
     output.clear();
-    std::vector<uint8_t> variables, flow, scopes, scene, audio;
+    std::vector<uint8_t> variables, flow, scopes, scene, audio, backlog;
     if (!PutVariables(variables, input.variables, error) ||
         !PutFlow(flow, input.flow, error) ||
         !PutScopes(scopes, input.scopes, error) ||
         !PutScene(scene, input.scene, error) ||
-        !PutScene(audio, input.audio, error)) return false;
+        !PutScene(audio, input.audio, error) ||
+        !PutBacklog(backlog, input.backlog, error)) return false;
     output = {'A', 'R', 'C', 'V'};
     Put32(output, 2);
     PutSection(output, variables);
@@ -308,6 +366,7 @@ bool EncodeCheckpointV2(const CheckpointV2& input, std::vector<uint8_t>& output,
     PutSection(output, scopes);
     PutSection(output, scene);
     PutSection(output, audio);   // optional section: older saves lack it
+    PutSection(output, backlog); // optional trailing section: older saves lack it
     if (output.size() + 4 > kMaxBytes) return Fail(error, "checkpoint is too large");
     Put32(output, crc32(0, output.data(), output.size()));
     return true;
@@ -330,16 +389,19 @@ bool DecodeCheckpointV2(const std::vector<uint8_t>& bytes, CheckpointV2& output,
     CheckpointV2 next;
     Reader variables{bytes, 0, 0, error}, flow{bytes, 0, 0, error};
     Reader scopes{bytes, 0, 0, error}, scene{bytes, 0, 0, error};
-    Reader audio{bytes, 0, 0, error};
+    Reader audio{bytes, 0, 0, error}, backlog{bytes, 0, 0, error};
     if (!in.Section(variables) || !in.Section(flow) || !in.Section(scopes) || !in.Section(scene)) return false;
-    // Audio is an optional trailing section so saves written before it existed
-    // still load.
+    // Audio and backlog are optional trailing sections so saves written before
+    // they existed still load.
     const bool has_audio = !in.Done();
     if (has_audio && !in.Section(audio)) return false;
+    const bool has_backlog = !in.Done();
+    if (has_backlog && !in.Section(backlog)) return false;
+    if (!in.Done()) return Fail(error, "trailing checkpoint data");
     if (!GetVariables(variables, next.variables) || !GetFlow(flow, next.flow) ||
         !GetScopes(scopes, next.scopes) || !GetScene(scene, next.scene)) return false;
     if (has_audio && !GetScene(audio, next.audio)) return false;
-    if (!in.Done()) return Fail(error, "trailing checkpoint data");
+    if (has_backlog && !GetBacklog(backlog, next.backlog)) return false;
     output = std::move(next);
     return true;
 }

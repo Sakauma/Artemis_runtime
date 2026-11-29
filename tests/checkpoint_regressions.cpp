@@ -27,6 +27,20 @@ int main() {
     input.scopes.push_back({{"time", {true, "1000"}}, {"name", {false, ""}}});
     input.scene.push_back({"lyc", {{"id", "bg"}, {"file", "image/bg"}}});
     input.scene.push_back({"print", {{"data", "restored"}}});
+    input.backlog.layer_id = "blog";
+    input.backlog.write = false;
+    input.backlog.include_font = true;
+    input.backlog.allow = true;
+    {
+        artc::CheckpointBacklogPage page;
+        page.rect[0] = 1.5f; page.rect[1] = 2.5f; page.rect[2] = 300.0f; page.rect[3] = 40.0f;
+        page.annotation = std::string("ann\0x", 5);
+        page.text = "page text";
+        page.offset = 12.5f;
+        page.font["size"] = "20";
+        page.font["face"] = "font.ttf";
+        input.backlog.pages.push_back(std::move(page));
+    }
 
     artc::CheckpointV2 output;
     std::vector<uint8_t> bytes;
@@ -38,6 +52,7 @@ int main() {
     Check(output.scopes == input.scopes, "macro scope round trip");
     Check(output.scene.size() == 2 && output.scene[1].attrs.at("data") == "restored",
           "scene command round trip");
+    Check(output.backlog == input.backlog, "backlog model round trip");
 
     auto rejected = [&](const std::vector<uint8_t>& candidate, const char *name) {
         artc::CheckpointV2 decoded;
@@ -69,6 +84,9 @@ int main() {
     invalid.scene[0].attrs["left"] = "nan";
     Check(!artc::EncodeCheckpointV2(invalid, bytes, error), "non-finite scene geometry");
     invalid = input;
+    invalid = input;
+    invalid.backlog.pages[0].offset = std::numeric_limits<float>::infinity();
+    Check(!artc::EncodeCheckpointV2(invalid, bytes, error), "non-finite backlog offset");
     invalid.scene[0].attrs["file"] = std::string(16 * 1024 * 1024 + 1, 'x');
     Check(!artc::EncodeCheckpointV2(invalid, bytes, error), "oversized string");
 
