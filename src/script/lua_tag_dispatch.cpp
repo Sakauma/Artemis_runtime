@@ -174,7 +174,10 @@ LuaEngine::TagTable() {
         // uidel only removes a slider widget (we have none).
         {"lua", &LuaEngine::TagNoOp}, {"statusbar", &LuaEngine::TagNoOp},
         {"vibrate", &LuaEngine::TagNoOp}, {"purchase", &LuaEngine::TagNoOp},
-        {"trophy", &LuaEngine::TagNoOp}, {"uidel", &LuaEngine::TagNoOp},
+        {"trophy", &LuaEngine::TagNoOp}, {"uidel", &LuaEngine::TagUiDel},
+        {"slider", &LuaEngine::TagSlider},
+        {"avoid", &LuaEngine::TagAvoid},
+        {"lysave", &LuaEngine::TagLySave},
         {"/voice", &LuaEngine::TagNoOp},
         {"skip", &LuaEngine::TagSkip},
         {"voice", &LuaEngine::TagVoice},

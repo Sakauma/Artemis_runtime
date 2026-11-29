@@ -245,6 +245,9 @@ public:
     bool SetPixels(const std::string& id, const uint8_t* rgba, int width, int height);
     // Capture the retained stage without redrawing the save/menu overlays.
     bool Snapshot(SnapshotImage& output) const;
+    // [lysave] — read one layer's own surface (its texture) back as RGBA.
+    // Desktop GL only: GLES2 has no glGetTexImage.
+    bool SnapshotLayer(const std::string &id, SnapshotImage &output) const;
     // ARCV v2 semantic scene capture; validation never mutates the compositor.
     bool CaptureScene(std::vector<SavedCommand>&, std::string&) const;
     bool ValidateScene(const std::vector<SavedCommand>&, std::string&) const;
@@ -398,6 +401,7 @@ public:
         float rotate = 0;                  // stored local rotation, degrees
         float alpha = 255;                 // stored local opacity, 0-255
         float anchorx = 0, anchory = 0;    // pivot inside the bitmap, pixels
+        std::string source_file;           // pack path the image came from
     };
     LayerInfo GetLayerInfo(const std::string &id) const;
 

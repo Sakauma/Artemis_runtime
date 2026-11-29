@@ -1646,6 +1646,15 @@ void LuaEngine::DispatchFrameInput() {
 }
 
 void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
+    // [slider] widgets consume clicks on their track: the original updates them
+    // from the input manager before ordinary layer click dispatch.
+    {
+        std::string slider_hit;
+        if (SliderHit(x, y, &slider_hit)) {
+            SliderDragTo(slider_hit, x, y);
+            return;
+        }
+    }
     if (!compositor_) {
         if (!allow_fallback) return;
         if (onpush_.count(1)) FireOnPush(1);
@@ -1878,6 +1887,14 @@ void LuaEngine::HoverMove(float x, float y) {
 
 // key-1 down over a draggable layer: record the grab and fire dragin.
 void LuaEngine::BeginDrag(float x, float y) {
+    if (drag_id_.empty()) {
+        std::string slider;
+        if (SliderHit(x, y, &slider)) {
+            slider_drag_ = slider;
+            SliderDragTo(slider, x, y);
+            return;
+        }
+    }
     if (drag_id_.empty() && compositor_) {
         const std::string id = compositor_->HitLayer(x, y);
         const auto info = compositor_->GetLayerInfo(id);
@@ -1903,6 +1920,11 @@ void LuaEngine::BeginDrag(float x, float y) {
 // pointer move: clamp the layer's stored offset to its dragarea and fire
 // the drag handler (slider_dragX reads get_layer_info → percent → p4).
 void LuaEngine::DragMove(float x, float y) {
+    if (!slider_drag_.empty()) {
+        drag_moved_ = true;
+        SliderDragTo(slider_drag_, x, y);
+        return;
+    }
     if (drag_id_.empty() || !compositor_) return;
     drag_moved_ = true;
     const auto info = compositor_->GetLayerInfo(drag_id_);
@@ -1933,6 +1955,7 @@ void LuaEngine::DragMove(float x, float y) {
 
 // key-1 up: fire dragout and clear the grab.
 void LuaEngine::EndDrag() {
+    if (!slider_drag_.empty()) { slider_drag_.clear(); return; }
     if (drag_id_.empty()) return;
     std::vector<std::pair<std::string, std::string>> attrs;
     if (FindLayerEvent(drag_id_, "dragout", &attrs))
@@ -2010,6 +2033,18 @@ bool LuaEngine::FilterEvent(const std::string& kind,
     const int result = lua_isnumber(L_, -1) ? int(lua_tointeger(L_, -1)) : 0;
     lua_pop(L_, 1);
     return result == 0;
+}
+
+bool LuaEngine::CallIntFunction(const std::string &fn, int value, bool quiet) {
+    if (!L_) return false;
+    if (!PushGlobalFn(fn, quiet)) return false;
+    lua_pushinteger(L_, value);
+    if (PCallTraceback(L_, 1, 0) != 0) {
+        if (!quiet) Log(kLogError, "callback " + fn + ": " + lua_tostring(L_, -1));
+        lua_pop(L_, 1);
+        return false;
+    }
+    return true;
 }
 
 bool LuaEngine::CallEvent(const std::string &fn,
@@ -2467,7 +2502,8 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
         tag_queue_.clear();SuspendWait();SetAutoMode(false);
         save_image_={};
         videos_.clear();emotes_.clear();if(audio_)audio_->StopAll();if(sounds_)sounds_->Reset();
-        onsoundfinish_.clear();pending_click_=false;drag_id_.clear();lyevents_.clear();
+        onsoundfinish_.clear();sliders_.clear();slider_drag_.clear();
+        pending_click_=false;drag_id_.clear();lyevents_.clear();
         if(script_runner_)script_runner_->DiscardFlow();
         ClearVarScopes();
         var_scopes_=checkpoint.scopes;

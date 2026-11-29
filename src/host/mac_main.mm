@@ -1001,6 +1001,18 @@ static bool SaveFrameSnapshot() {
     Log(kLogInfo, "mac host: window size " + std::to_string((long long)content.width) + "x" +
                       std::to_string((long long)content.height) + " remembered");
 }
+// [avoid] — the original shows the avoid overlay and pauses sound/video while
+// the app is inactive (setAvoid 0x1400b7f50). The engine handles the overlay
+// and the s.status.avoid variable; a title that never sends [avoid] has an
+// empty file and these calls are no-ops.
+- (void)windowDidResignKey:(NSNotification *)notification {
+    if (g_engine && g_engine->ctx && g_engine->ctx->has_lua())
+        g_engine->ctx->lua().SetAvoid(true);
+}
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    if (g_engine && g_engine->ctx && g_engine->ctx->has_lua())
+        g_engine->ctx->lua().SetAvoid(false);
+}
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
     return YES;
 }

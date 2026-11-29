@@ -99,6 +99,8 @@ public:
     AudioChannels &sounds() { return *sounds_; }
     Compositor &compositor() { return *compositor_; }
     LuaEngine &lua() { return *lua_; }
+    // The window activation callback can fire before the Lua engine exists.
+    bool has_lua() const { return lua_ != nullptr; }
     AsbRunner &runner() { return *runner_; }
 
     int stageW() const { return stage_w_; }

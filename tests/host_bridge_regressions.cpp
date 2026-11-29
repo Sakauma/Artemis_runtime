@@ -120,6 +120,21 @@ private:
 
 } // namespace
 
+std::vector<uint8_t> MakeTga(int w, int h) {
+    std::vector<uint8_t> t(18 + (size_t)w * h * 4, 0);
+    t[2] = 2;                       // uncompressed true-colour
+    t[12] = (uint8_t)(w & 0xFF); t[13] = (uint8_t)(w >> 8);
+    t[14] = (uint8_t)(h & 0xFF); t[15] = (uint8_t)(h >> 8);
+    t[16] = 32; t[17] = 0x28;       // 32bpp, top-left origin
+    for (size_t i = 0; i < (size_t)w * h; ++i) {
+        t[18 + i * 4 + 0] = 0x40;   // B
+        t[18 + i * 4 + 1] = 0x80;   // G
+        t[18 + i * 4 + 2] = 0xC0;   // R
+        t[18 + i * 4 + 3] = 0xFF;   // A
+    }
+    return t;
+}
+
 int main() {
     const fs::path dir = fs::temp_directory_path() /
                          ("artc_host_bridge_" +
@@ -129,8 +144,12 @@ int main() {
     fs::create_directories(dir);
     const std::string pack_path = (dir / "root.pfs").string();
     {
+        const auto track_tga = MakeTga(64, 8);
+        const auto knob_tga = MakeTga(8, 8);
         std::vector<uint8_t> bytes = BuildPack({
             {"system.ini", "[WINDOWS]\nWIDTH=1280\nHEIGHT=720\n"},
+            {"track.tga", std::string(track_tga.begin(), track_tga.end())},
+            {"knob.tga", std::string(knob_tga.begin(), knob_tga.end())},
         });
         std::ofstream out(pack_path, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char *>(bytes.data()),
@@ -406,6 +425,83 @@ int main() {
                            "tostring(e:var('s.current_message_layer')))",
                            "check-layer-root"),
               "the empty-stack /chgmsg kept the current layer");
+    }
+
+    // ---- avoid: parameters stored; the overlay follows activity ----------
+    // 0x1400ca1c0 only stores file/windowbutton; setAvoid loads the image into
+    // a top-most layer and publishes s.status.avoid.
+    {
+        artc::Compositor comp;
+        artc::LuaEngine av;
+        Check(av.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for avoid");
+        Check(av.DispatchTag("avoid", {{"file", "track.tga"}, {"windowbutton", "2"}}, false),
+              "avoid with a file");
+        Check(!av.AvoidActive(), "avoid starts inactive");
+        av.SetAvoid(true);
+        Check(av.AvoidActive(), "avoid turns on");
+        Check(comp.GetLayerInfo("9990.avoid").found, "the overlay layer exists while avoiding");
+        Check(av.DoString("assert(e:var('s.status.avoid') == '1', "
+                          "'v=' .. tostring(e:var('s.status.avoid')))", "avoid-var-on"),
+              "s.status.avoid is published");
+        av.SetAvoid(false);
+        Check(!av.AvoidActive(), "avoid turns off");
+        Check(!comp.GetLayerInfo("9990.avoid").found, "the overlay layer is removed");
+        Check(av.DoString("assert(e:var('s.status.avoid') == '0', "
+                          "'v=' .. tostring(e:var('s.status.avoid')))", "avoid-var-off"),
+              "s.status.avoid clears");
+        // Without [avoid] the activation hook must not do anything.
+        artc::Compositor comp2;
+        artc::LuaEngine av2;
+        Check(av2.Init(&packs, ini, "windows", 1280, 720, &comp2), "lua init for avoid-less");
+        av2.SetAvoid(true);
+        Check(!av2.AvoidActive() && !comp2.GetLayerInfo("9990.avoid").found,
+              "no [avoid] file means the hook is a no-op");
+    }
+
+    // ---- slider: engine-composed track + knob with onslide(int) ----------
+    // HENPRI.exe 0x1400caa40: two layers, orientation from width|height, the
+    // initial knob position from var_name, and every drag reports an int.
+    {
+        artc::Compositor comp;
+        artc::LuaEngine sl;
+        Check(sl.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for slider");
+        Check(sl.DoString("sliderValues = {}\n"
+                          "function onSlide(v) sliderValues[#sliderValues+1] = v end",
+                          "slider-handler"), "define the slider handler");
+        Check(sl.DispatchTag("var", {{"name", "t.sliderval"}, {"data", "25"}}, false),
+              "set the slider variable");
+        Check(sl.DispatchTag("slider", {{"id", "sl"}, {"x", "0"}, {"y", "0"},
+                                        {"width", "64"}, {"var_min", "0"},
+                                        {"var_max", "100"}, {"var_name", "t.sliderval"},
+                                        {"background_path", "track.tga"},
+                                        {"controller_path", "knob.tga"},
+                                        {"onslide", "onSlide"}}, false),
+              "create a horizontal slider");
+        const auto knob = comp.GetLayerInfo("sl.knob");
+        Check(knob.found && knob.left > 13.5f && knob.left < 14.5f,
+              "the knob starts at 25% of the track (got " +
+                  std::to_string(knob.left) + ")");
+        // A click on the track jumps the knob and reports the value.
+        sl.ClickAt(56, 4);
+        sl.RunEnterFrame();
+        Check(sl.DoString("assert(#sliderValues == 1 and sliderValues[1] == 100, "
+                          "'v=' .. tostring(sliderValues[1]))", "slider-click"),
+              "clicking the track end reports the maximum");
+        // Dragging reports intermediate values.
+        sl.BeginDrag(0, 4);
+        sl.DragMove(28, 4);
+        sl.EndDrag();
+        Check(sl.DoString("assert(#sliderValues == 3 and sliderValues[2] == 0 and "
+                          "sliderValues[3] == 50, 'n=' .. #sliderValues .. "
+                          "' last=' .. tostring(sliderValues[#sliderValues]))",
+                          "slider-drag"),
+              "pressing at the start reports 0, dragging to the middle 50");
+        const auto moved = comp.GetLayerInfo("sl.knob");
+        Check(moved.left > 27.5f && moved.left < 28.5f, "the knob follows the drag");
+        // uidel removes the widget and its layers.
+        Check(sl.DispatchTag("uidel", {{"id", "sl"}}, false), "uidel the slider");
+        Check(!comp.GetLayerInfo("sl").found && !comp.GetLayerInfo("sl.knob").found,
+              "uidel removes both slider layers");
     }
 
     // ---- save/load restores the audible state ----------------------------

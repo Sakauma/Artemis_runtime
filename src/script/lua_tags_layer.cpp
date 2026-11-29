@@ -7,6 +7,7 @@
 // (videos / E-mote players / message pages / event registrations of the
 // deleted subtree).
 #include "script/lua_engine.h"
+#include "util/save_storage.h"
 #include "render/compositor.h"
 #include "render/emote_player.h"
 #include "render/video_player.h"
@@ -268,6 +269,186 @@ bool LuaEngine::TagAnime(const std::string &tag, TagAttrs &m) {
     return true;
 }
 
+
+// [avoid] — the handler only stores its two parameters (0x1400ca1c0): `file`
+// is the overlay image shown while the engine is "avoiding" (app inactive) and
+// `windowbutton` is the policy for window-button events (0 = swallow,
+// 1 = pass, 2 = close avoid then continue). setAvoid (0x1400b7f50) loads the
+// image into a dedicated stage slot, toggles the s.status.avoid system
+// variable and pauses the sound/video managers.
+bool LuaEngine::TagAvoid(const std::string &tag, TagAttrs &m) {
+    if (m.count("file")) avoid_file_ = m["file"];
+    if (m.count("windowbutton")) avoid_windowbutton_ = std::atoi(m["windowbutton"].c_str());
+    return true;
+}
+
+void LuaEngine::SetAvoid(bool on) {
+    if (on == avoid_on_) return;
+    if (on && avoid_file_.empty()) return;   // the original cannot open an empty name
+    avoid_on_ = on;
+    sysvals_["status.avoid"] = on ? "1" : "0";
+    if (!compositor_) return;
+    // A dedicated, top-most layer: our z comes from the id's leading number.
+    const std::string layer = "9990.avoid";
+    if (on) {
+        compositor_->SetPackManager(packs_);
+        compositor_->LoadImage(layer, ResolvePackPath(avoid_file_));
+        compositor_->SetProps(layer, {{"left", "0"}, {"top", "0"}});
+        Log(kLogInfo, "avoid: on (" + avoid_file_ + ")");
+    } else {
+        compositor_->DeleteLayerExact(layer);
+        Log(kLogInfo, "avoid: off");
+    }
+}
+
+// [slider] — an engine-composed widget: a background (track) layer and a
+// controller (knob) layer, positioned from the current value of `var_name`.
+// The handler (0x1400caa40) reads x/y/width|height/background_path/
+// controller_path/var_min/var_max/var_name/onslide/id; `width` selects a
+// horizontal slider, `height` a vertical one, and a missing orientation (or
+// id) is a script error. Coordinates are parent-layer local in the original;
+// our top-level UI layers live in stage space, which is the same thing there.
+bool LuaEngine::TagSlider(const std::string &tag, TagAttrs &m) {
+    if (!compositor_) return false;
+    const std::string id = m["id"];
+    const bool has_width = m.count("width") && !m["width"].empty();
+    const bool has_height = m.count("height") && !m["height"].empty();
+    if (id.empty() || (!has_width && !has_height)) {
+        Log(kLogError, "slider: parameters missing or invalid (id/width|height)");
+        return true;
+    }
+    SliderState st;
+    st.id = id;
+    st.vertical = !has_width && has_height;
+    st.var_name = m.count("var_name") ? m["var_name"] : "";
+    st.onslide = m.count("onslide") ? m["onslide"] : "";
+    st.min_v = m.count("var_min") ? std::atoi(m["var_min"].c_str()) : 0;
+    st.max_v = m.count("var_max") ? std::atoi(m["var_max"].c_str()) : 0;
+    if (st.max_v == st.min_v) st.max_v = st.min_v + 1;
+    int now = 0;
+    if (!st.var_name.empty()) {
+        const auto it = vars_.find(st.var_name);
+        if (it != vars_.end()) {
+            now = std::atoi(it->second.c_str());
+        } else if (st.var_name.rfind("s.", 0) == 0) {
+            const auto s = sysvals_.find(st.var_name.substr(2));
+            if (s != sysvals_.end()) now = std::atoi(s->second.c_str());
+        }
+    }
+    const int lo = std::min(st.min_v, st.max_v), hi = std::max(st.min_v, st.max_v);
+    st.value = std::clamp(now, lo, hi);
+    const float x = m.count("x") ? std::strtof(m["x"].c_str(), nullptr) : 0.0f;
+    const float y = m.count("y") ? std::strtof(m["y"].c_str(), nullptr) : 0.0f;
+    compositor_->SetPackManager(packs_);
+    const auto bg = m.find("background_path");
+    if (bg != m.end() && !bg->second.empty())
+        compositor_->LoadImage(id, ResolvePackPath(bg->second));
+    compositor_->SetProps(id, {{"left", std::to_string(x)}, {"top", std::to_string(y)}});
+    st.knob_id = id + ".knob";
+    const auto ctl = m.find("controller_path");
+    if (ctl != m.end() && !ctl->second.empty())
+        compositor_->LoadImage(st.knob_id, ResolvePackPath(ctl->second));
+    const auto track = compositor_->GetLayerInfo(id);
+    st.track_left = track.left;
+    st.track_top = track.top;
+    st.track_w = track.width;
+    st.track_h = track.height;
+    sliders_[id] = st;
+    PositionSliderKnob(sliders_[id]);
+    return true;
+}
+
+void LuaEngine::PositionSliderKnob(SliderState &st) {
+    if (!compositor_) return;
+    const auto knob = compositor_->GetLayerInfo(st.knob_id);
+    const float len = st.vertical ? st.track_h : st.track_w;
+    const float knob_len = st.vertical ? knob.height : knob.width;
+    const float span = std::max(0.0f, len - knob_len);
+    const float range = float(st.max_v - st.min_v);
+    const float ratio = range == 0 ? 0.0f
+        : std::clamp((float(st.value) - float(st.min_v)) / range, 0.0f, 1.0f);
+    if (st.vertical)
+        compositor_->SetProps(st.knob_id, {{"left", std::to_string(st.track_left)},
+                                           {"top", std::to_string(st.track_top + ratio * span)}});
+    else
+        compositor_->SetProps(st.knob_id, {{"left", std::to_string(st.track_left + ratio * span)},
+                                           {"top", std::to_string(st.track_top)}});
+}
+
+void LuaEngine::SliderDragTo(const std::string &id, float x, float y) {
+    if (!compositor_) return;
+    const auto it = sliders_.find(id);
+    if (it == sliders_.end()) return;
+    auto &st = it->second;
+    const auto knob = compositor_->GetLayerInfo(st.knob_id);
+    const float len = st.vertical ? st.track_h : st.track_w;
+    const float knob_len = st.vertical ? knob.height : knob.width;
+    const float span = std::max(1.0f, len - knob_len);
+    float ratio = st.vertical ? (y - st.track_top) / span : (x - st.track_left) / span;
+    ratio = std::clamp(ratio, 0.0f, 1.0f);
+    const int lo = std::min(st.min_v, st.max_v), hi = std::max(st.min_v, st.max_v);
+    int value = st.min_v + (int)std::lround(ratio * (st.max_v - st.min_v));
+    value = std::clamp(value, lo, hi);
+    if (value == st.value) { PositionSliderKnob(st); return; }
+    st.value = value;
+    PositionSliderKnob(st);
+    // The widget does not write the variable: the script's onslide(int) does.
+    if (!st.onslide.empty()) CallIntFunction(st.onslide, value, true);
+}
+
+bool LuaEngine::SliderHit(float x, float y, std::string *id) const {
+    for (const auto &kv : sliders_) {
+        const auto &st = kv.second;
+        if (x >= st.track_left && y >= st.track_top &&
+            x < st.track_left + st.track_w && y < st.track_top + st.track_h) {
+            if (id) *id = kv.first;
+            return true;
+        }
+    }
+    return false;
+}
+
+// [lysave] — the handler (0x1400da290) dumps the surface of layer `id` as PNG
+// into the save directory: `file` names it, and a missing name falls back to
+// the layer's own resource name. Failures only log (the script continues):
+// 「指定されたレイヤーが見つかりません。」/「このレイヤーにはサーフェイスがありません。」.
+bool LuaEngine::TagLySave(const std::string &tag, TagAttrs &m) {
+    if (!compositor_) return true;
+    const std::string id = m.count("id") ? m["id"] : "";
+    if (id.empty()) { Log(kLogError, "lysave: layer not found"); return true; }
+    SnapshotImage image;
+    if (!compositor_->SnapshotLayer(id, image)) {
+        Log(kLogError, "lysave: layer not found or has no surface: " + id);
+        return true;
+    }
+    std::string file = m.count("file") ? m["file"] : "";
+    if (file.empty()) file = compositor_->GetLayerInfo(id).source_file;
+    if (file.empty()) { Log(kLogError, "lysave: no file name for " + id); return true; }
+    if (file.size() < 4 || file.substr(file.size() - 4) != ".png") file += ".png";
+    std::vector<uint8_t> png;
+    const auto path = SavePath(save_dir_, file);
+    if (path.empty() || !image.EncodePng(image.width, image.height, png) ||
+        !WriteSaveFile(path, png))
+        Log(kLogError, "lysave: cannot write " + file);
+    else
+        Log(kLogInfo, "lysave: wrote " + file + " " + std::to_string(image.width) + "x" +
+                          std::to_string(image.height));
+    return true;
+}
+
+bool LuaEngine::TagUiDel(const std::string &tag, TagAttrs &m) {
+    const std::string id = m.count("id") ? m["id"] : "";
+    if (id.empty()) return true;
+    const auto it = sliders_.find(id);
+    if (it != sliders_.end()) {
+        if (compositor_) {
+            compositor_->DeleteLayerExact(it->second.knob_id);
+            compositor_->DeleteLayerExact(it->second.id);
+        }
+        sliders_.erase(it);
+    }
+    return true;
+}
 
 bool LuaEngine::TagUiTrans(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;

@@ -1288,6 +1288,7 @@ Compositor::LayerInfo Compositor::GetLayerInfo(const std::string &id) const {
         info.alpha = l.alpha * 255.0f;
         info.anchorx = l.ax;
         info.anchory = l.ay;
+        info.source_file = l.source_file;
     }
     return info;
 }
@@ -1579,7 +1580,7 @@ void Compositor::DrawTransitionOverlay() {
 }
 
 uint32_t Compositor::CreateTexture(const uint8_t *pixels, int w, int h) {
-    uint32_t tex;
+    uint32_t tex = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
@@ -2862,6 +2863,34 @@ bool Compositor::Snapshot(SnapshotImage& output) const {
     output=std::move(image);return true;
 }
 
+bool Compositor::SnapshotLayer(const std::string &id, SnapshotImage &output) const {
+#if defined(ARTC_HAS_GLES) && !defined(ARTC_USE_DESKTOP_GL)
+    (void)id;
+    (void)output;
+    return false;   // GLES2 has no glGetTexImage
+#else
+    if (!gl_ready_) return false;
+    for (const auto &l : layers_) {
+        if (l.id != id) continue;
+        if (!l.texture || l.tex_w < 1 || l.tex_h < 1) return false;
+        SnapshotImage img;
+        img.width = l.tex_w;
+        img.height = l.tex_h;
+        img.rgba.assign((size_t)l.tex_w * (size_t)l.tex_h * 4u, 0);
+        GLint previous = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+        glBindTexture(GL_TEXTURE_2D, l.texture);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.rgba.data());
+        const auto error = glGetError();
+        glBindTexture(GL_TEXTURE_2D, (GLuint)previous);
+        if (error != GL_NO_ERROR) return false;
+        output = std::move(img);
+        return true;
+    }
+    return false;
+#endif
+}
+
 void Compositor::DumpLayers(const char* reason) const {
     Log(kLogInfo, std::string("dump-layers: ") + (reason ? reason : "") +
                       " count=" + std::to_string(layers_.size()));
@@ -3783,6 +3812,7 @@ void Compositor::SetLayerEmoteTree(const std::string &id, bool on) {
 }
 void Compositor::CaptureFrame() {}
 bool Compositor::Snapshot(SnapshotImage&) const {return false;}
+bool Compositor::SnapshotLayer(const std::string&, SnapshotImage&) const {return false;}
 void Compositor::DrawTransitionOverlay() {}
 bool Compositor::BeginTransition(double now_ms, int time_ms, const std::vector<uint8_t> &,
                                  int, int, int) {

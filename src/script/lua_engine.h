@@ -381,6 +381,15 @@ private:
     bool TagUnison(const std::string &tag, TagAttrs &m);
     // audio (lua_tags_audio.cpp)
     bool TagAudio(const std::string &tag, TagAttrs &m);
+    // [slider] — engine-composed track + knob layers (HENPRI.exe 0x1400caa40);
+    // [uidel] removes a registered UI element by id.
+    bool TagSlider(const std::string &tag, TagAttrs &m);
+    // [lysave] — dump a layer's surface as PNG into the save directory.
+    bool TagLySave(const std::string &tag, TagAttrs &m);
+    bool TagUiDel(const std::string &tag, TagAttrs &m);
+    // [avoid] stores the parameters; the engine shows the overlay while the
+    // app is inactive (HENPRI.exe 0x1400ca1c0 + setAvoid 0x1400b7f50).
+    bool TagAvoid(const std::string &tag, TagAttrs &m);
     // Output volume factor for a script channel: s.bgmvol for the BGM slot,
     // s.sevol x s.segain.<id> for SE channels (HENPRI.exe 0x1400ae870).
     float AudioScaleFor(const std::string &channel) const;
@@ -549,6 +558,23 @@ private:
     // [setonsoundfinish] — the whole tag table is the event (the original
     // packs attrs into an event object), keyed by SE id or the BGM slot
     // (kSoundFinishBgm). A channel must exist before it can be armed.
+    // [slider] widgets: the original keeps them in the engine's UI element
+    // table ([ctx+0x20]+0xb0) and updates them from the input manager.
+    struct SliderState {
+        std::string id, knob_id, var_name, onslide;
+        bool vertical = false;
+        float track_left = 0, track_top = 0, track_w = 0, track_h = 0;
+        int min_v = 0, max_v = 100, value = 0;
+    };
+    std::map<std::string, SliderState> sliders_;
+    std::string slider_drag_;   // slider id being dragged
+    std::string avoid_file_;
+    int avoid_windowbutton_ = 0;   // 0=swallow, 1=pass, 2=close avoid then pass
+    bool avoid_on_ = false;
+    void PositionSliderKnob(SliderState &st);
+    void SliderDragTo(const std::string &id, float x, float y);
+    bool SliderHit(float x, float y, std::string *id) const;
+    bool CallIntFunction(const std::string &fn, int value, bool quiet);
     std::map<std::string, std::map<std::string, std::string>> onsoundfinish_;
     std::set<std::string> soundfinish_seen_;   // channel observed playing
     // A [trans] tag began a transition; its following wait gates on animation.
@@ -674,6 +700,10 @@ public:
     ~LuaEngine(); // closes the lua_State
     void SetFixedClock(bool on) { fixed_clock_ = on; }
     void SetFixedTime(double ms) { fixed_ms_ = ms; }
+    // [avoid]: the host calls this when the app becomes inactive/active; a
+    // title that never sends [avoid] has no overlay file and this is a no-op.
+    void SetAvoid(bool on);
+    bool AvoidActive() const { return avoid_on_; }
 };
 
 } // namespace artc

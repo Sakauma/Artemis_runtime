@@ -1693,14 +1693,6 @@ int main() {
     }
     std::filesystem::remove_all(save_directory);
     std::filesystem::remove(path);
-    c.Shutdown();
-    Check(glGetError()==GL_NO_ERROR, "resource cleanup");
-#if defined(ARTC_TEST_CGL)
-    CGLSetCurrentContext(nullptr);
-#else
-    eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
-    eglDestroyContext(d,ctx); eglDestroySurface(d,surface); eglTerminate(d);
-#endif
     // [lyprop clickablethreshold] — hit testing samples the image alpha: the
     // fixture mask.tga is opaque in one half and 50% in the other, so a
     // threshold of 200 must separate them.
@@ -1709,6 +1701,7 @@ int main() {
         hit.Init(32,32);
         hit.SetPackManager(&packs);
         Check(hit.LoadImage("clk","mask.tga"),"load clickable threshold layer");
+        hit.FlushPendingDecodes();
         hit.SetProps("clk",{{"left","0"},{"top","0"},{"clickablethreshold","200"}});
         hit.Draw();
         const bool top=hit.HitLayer(2,2)=="clk";
@@ -1719,6 +1712,23 @@ int main() {
               "threshold 0 keeps the plain rectangle hit test");
         hit.Shutdown();
     }
+    // [lysave] — the layer's own surface (its texture) is readable back.
+    {
+        artc::Compositor snap;
+        snap.Init(32,32);
+        snap.SetPackManager(&packs);
+        Check(snap.LoadImage("snapme","small.tga"),"load a layer for lysave");
+        snap.FlushPendingDecodes();
+        snap.Draw();
+        artc::SnapshotImage img;
+        Check(snap.SnapshotLayer("snapme",img),"read the layer surface back");
+        Check(img.width==4 && img.height==2,"the surface keeps the image size");
+        Check(!img.rgba.empty() && img.rgba[3]==255,"the surface carries the image pixels");
+        artc::SnapshotImage missing;
+        Check(snap.SnapshotLayer("nope",missing)==false,"a missing layer has no surface");
+        snap.Shutdown();
+    }
+
     // [lyc mask=…] — the mask alpha multiplies the image alpha. mask.tga is
     // opaque in one half and 50% in the other, so the effective alpha shows
     // through the hit test exactly like the unmasked case above.
@@ -1728,6 +1738,7 @@ int main() {
         masked.SetPackManager(&packs);
         Check(masked.LoadImageMasked("mk","small.tga","mask.tga"),
               "load a masked image");
+        masked.FlushPendingDecodes();
         masked.SetProps("mk",{{"left","0"},{"top","0"},{"clickablethreshold","200"}});
         masked.Draw();
         const bool a=masked.HitLayer(1,0)=="mk";
@@ -1739,5 +1750,14 @@ int main() {
         masked.Shutdown();
     }
 
+
+    c.Shutdown();
+    Check(glGetError()==GL_NO_ERROR, "resource cleanup");
+#if defined(ARTC_TEST_CGL)
+    CGLSetCurrentContext(nullptr);
+#else
+    eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
+    eglDestroyContext(d,ctx); eglDestroySurface(d,surface); eglTerminate(d);
+#endif
     std::cout << "retained framebuffer regression passed\n";
 }
