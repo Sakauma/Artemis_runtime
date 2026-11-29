@@ -78,6 +78,22 @@ All notable changes to this project are recorded here. The format follows
   queueing `@` (click), `rp` (clear) and a print of the remaining text; a
   fragment that cannot fit one line is dropped with a log. The reference title
   sets `overflow=1` everywhere, so its frames are unchanged.
+- The macOS CGL compositor suite (`-DARTC_TEST_CGL=ON`, off in CI) is green
+  again. Three of its failures were real render bugs and one was a lifetime
+  bug:
+  - a layer whose image header cannot be peeked (TGA, WebP…) waited with
+    w/h 0 and drew nothing after the texture attached; AttachDecoded now
+    adopts the decoded size when the script set none;
+  - `lyprop clip` was dropped when the image had not decoded yet; the clip is
+    remembered and applied when the texture lands (restored anime frames keep
+    their crop);
+  - `PeekImageSize` learned TGA, so those layers have their size in the same
+    tick like PNG/JPEG;
+  - `Compositor` had no destructor, so dropping one with a live decode pool
+    hit `std::thread`'s joinable-thread terminate; the destructor now joins.
+  Two checks were stale expectations (fixed pixels that moved when effect
+  padding became part of the advance; inspecting restored anime layers before
+  a Draw attaches their textures) and were updated.
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
