@@ -608,6 +608,8 @@ private:
     int autosave_state_ = 0;                  // [autosave allow=0|1|2]
     bool skip_allowed_ = true;                // [skip allow=0] (default on)
     bool skip_unread_ = false;                // [skip unread=1]
+    bool transition_input_block_ = false;      // [trans input=0]: the next wait
+                                               // cannot be skipped by a tap
     std::set<std::string> unison_seen_;       // server|file already reported
     int dynamic_tag_depth_ = 0;               // [tag data=…] recursion guard
     AsbRunner* script_runner_ = nullptr; // host owns the runner

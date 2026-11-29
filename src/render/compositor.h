@@ -448,6 +448,9 @@ public:
     bool BeginTransition(double now_ms, int time_ms, const std::vector<uint8_t> &rule,
                          int rule_w, int rule_h, int vague);
     bool TransitionActive() const { return trans_active_; }
+    // [trans type=0] — the new scene replaces the old immediately: drop the
+    // retained frame so the next draw has no crossfade source.
+    void DiscardTransitionFrame();
     // Remaining transition time (ms). The kernel's wt holds the script for the
     // transition only — unrelated long tweens (a slow background pan started
     // under the trans) keep running while the dialogue continues.

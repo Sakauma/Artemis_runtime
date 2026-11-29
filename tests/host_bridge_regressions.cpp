@@ -403,6 +403,34 @@ int main() {
               "the empty-stack /chgmsg kept the current layer");
     }
 
+    // ---- trans: type=0 cuts immediately, input=0 makes the wait unskippable
+    // HENPRI.exe 0x1400e10c0: type=0 discards the retained frame and the
+    // script does not wait; type=1/2 keep it and the following [wait] holds
+    // for the transition; input=0 means a tap cannot skip it.
+    {
+        artc::Compositor comp;
+        artc::LuaEngine tr;
+        Check(tr.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for trans");
+        Check(tr.DispatchTag("trans", {{"type", "0"}, {"time", "100"}}, false),
+              "trans type=0 dispatches");
+        Check(tr.DispatchTag("wait", {{"scenario", "1"}}, false), "wait after type=0");
+        Check(!tr.IsWaiting(), "type=0 leaves no transition for the wait to hold");
+        Check(tr.DispatchTag("trans", {{"type", "1"}, {"time", "100"}}, false),
+              "trans type=1 dispatches");
+        Check(tr.DispatchTag("wait", {{"scenario", "1"}}, false), "wait after type=1");
+        Check(tr.IsWaiting(), "type=1 holds the wait for the transition");
+        tr.ClickAt(10, 10);
+        tr.RunEnterFrame();
+        Check(!tr.IsWaiting(), "a tap skips a plain transition");
+        Check(tr.DispatchTag("trans", {{"type", "1"}, {"time", "100"},
+                                       {"input", "0"}}, false),
+              "trans with input=0 dispatches");
+        Check(tr.DispatchTag("wait", {{"scenario", "1"}}, false), "wait after input=0");
+        tr.ClickAt(10, 10);
+        tr.RunEnterFrame();
+        Check(tr.IsWaiting(), "input=0 blocks the tap skip");
+    }
+
     // ---- lyc: colour-only layers, centre anchor, rebuild resets ----------
     // ENGINE-REVERSE.md §1.5.3 (lyc): a missing image falls back to
     // width+height+color, the new layer is anchored at its bitmap centre and

@@ -173,37 +173,66 @@ bool LuaEngine::TagFlip(const std::string &tag, TagAttrs &m) {
     return true;
 }
 
-// [trans] — retain the previous scene and start its transition.
+// [trans] — retain the previous scene and start its transition. The handler
+// (HENPRI.exe 0x1400e10c0) reads type/time/rule/vague/input:
+//   type=0  immediate switch, the retained frame is discarded (0x1400e1184)
+//   type=1  plain fade of the previous frame (default when no rule)
+//   type=2  rule wipe; the rule image must be grayscale (0x1400e169b)
+// `input` decides whether the transition may be skipped by a tap: "0" means
+// no (state 4), absent/other means yes (state 2). The following [wait] is the
+// consumer, so the flag is handed to it.
 bool LuaEngine::TagTrans(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
-    transition_wait_ = true;
-    // KrKr2-Next: crossfade from the last presented frame. type=1 is
-    // a plain fade; rule= names an 8-bit rule image in the pack.
     int time = 0;
     if (m.count("time")) time = std::atoi(m["time"].c_str());
-    if (time > 0) {
-        std::vector<uint8_t> rule;
-        int rw = 0, rh = 0;
-        const auto rit = m.find("rule");
-        if (rit != m.end() && !rit->second.empty() && packs_) {
-            std::vector<uint8_t> png;
-            std::string path = ResolvePackPath(rit->second);
-            if (!packs_->Read(path, png)) packs_->Read(path + ".png", png);
-            if (!png.empty()) {
-                int ch = 0;
-                uint8_t *px = stbi_load_from_memory(png.data(), (int)png.size(), &rw, &rh, &ch, 1);
-                if (px) {
-                    rule.assign(px, px + static_cast<size_t>(rw) * rh);
-                    stbi_image_free(px);
-                } else {
-                    rw = rh = 0;
-                }
+    const auto type_it = m.find("type");
+    const int type = type_it != m.end() ? std::atoi(type_it->second.c_str()) : -1;
+    const auto input_it = m.find("input");
+    transition_input_block_ = input_it != m.end() && input_it->second == "0";
+    if (type == 0) {
+        // Immediate cut: no crossfade source, and the script does not wait.
+        compositor_->DiscardTransitionFrame();
+        transition_wait_ = false;
+        return true;
+    }
+    transition_wait_ = true;
+    if (time <= 0) return true;
+    // type=1 is a plain fade even when a rule is named; type=2 (or no type and
+    // a rule present) is the rule wipe.
+    const bool want_rule = type == 2 || (type < 0 && m.count("rule") && !m.at("rule").empty());
+    std::vector<uint8_t> rule;
+    int rw = 0, rh = 0;
+    const auto rit = m.find("rule");
+    if (want_rule && rit != m.end() && !rit->second.empty() && packs_) {
+        std::vector<uint8_t> png;
+        std::string path = ResolvePackPath(rit->second);
+        if (!packs_->Read(path, png)) packs_->Read(path + ".png", png);
+        if (!png.empty()) {
+            int ch = 0;
+            // Decode as RGBA first: the original rejects a rule that is not
+            // grayscale (0x1400e169b) instead of silently converting it.
+            uint8_t *px = stbi_load_from_memory(png.data(), (int)png.size(), &rw, &rh, &ch, 4);
+            bool gray = px != nullptr;
+            for (size_t k = 0; px && gray && k < static_cast<size_t>(rw) * rh; ++k)
+                if (px[k * 4] != px[k * 4 + 1] || px[k * 4] != px[k * 4 + 2]) gray = false;
+            if (px && !gray) {
+                Log(kLogError, "trans: rule is not grayscale: " + rit->second);
+                stbi_image_free(px);
+                px = nullptr;
+                rw = rh = 0;
+            }
+            if (px) {
+                rule.resize(static_cast<size_t>(rw) * rh);
+                for (size_t k = 0; k < rule.size(); ++k) rule[k] = px[k * 4];
+                stbi_image_free(px);
+            } else {
+                rw = rh = 0;
             }
         }
-        int vague = 0;
-        if (m.count("vague")) vague = std::atoi(m["vague"].c_str());
-        compositor_->BeginTransition(NowMs(), time, rule, rw, rh, vague);
     }
+    int vague = 0;
+    if (m.count("vague")) vague = std::atoi(m["vague"].c_str());
+    compositor_->BeginTransition(NowMs(), time, rule, rw, rh, vague);
     return true;
 }
 
@@ -233,6 +262,7 @@ bool LuaEngine::TagAnime(const std::string &tag, TagAttrs &m) {
     compositor_->SetAnimeFrame(id, mode, file, time, loop, props, NowMs());
     return true;
 }
+
 
 bool LuaEngine::TagUiTrans(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;

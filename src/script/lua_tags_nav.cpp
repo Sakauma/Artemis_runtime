@@ -85,7 +85,12 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
                     compositor_->PendingBlockingAnimationMs(NowMs()),
                     compositor_->PendingTextMs(NowMs()));
         }
-        if (pending > 1) SetTimedWait(static_cast<int>(std::min(pending, 2147483647.0)), m["input"] != "0");
+        // [trans input=0] makes the transition unskippable; a wait that
+        // names input=0 is unskippable too. Either way the flag is consumed.
+        const bool input_ok = !transition_input_block_ && m["input"] != "0";
+        transition_input_block_ = false;
+        if (pending > 1)
+            SetTimedWait(static_cast<int>(std::min(pending, 2147483647.0)), input_ok);
         return true;
     }
     int time = 0;

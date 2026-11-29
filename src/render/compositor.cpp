@@ -1410,6 +1410,14 @@ void Compositor::CaptureFrame() {
     glBindFramebuffer(GL_FRAMEBUFFER, previous_fbo);
 }
 
+void Compositor::DiscardTransitionFrame() {
+    trans_active_ = false;
+    trans_have_frame_ = false;
+    trans_start_ms_ = 0;
+    trans_time_ms_ = 0;
+    ++revision_;
+}
+
 bool Compositor::BeginTransition(double now_ms, int time_ms, const std::vector<uint8_t> &rule,
                                  int rule_w, int rule_h, int vague) {
     // Window back buffers are undefined after eglSwapBuffers. The retained
@@ -3589,6 +3597,14 @@ bool Compositor::BeginTransition(double now_ms, int time_ms, const std::vector<u
     if (time_ms <= 0) return false;
     trans_start_ms_ = now_ms; trans_time_ms_ = time_ms; trans_active_ = true; ++revision_;
     return true;
+}
+
+void Compositor::DiscardTransitionFrame() {
+    trans_active_ = false;
+    trans_have_frame_ = false;
+    trans_start_ms_ = 0;
+    trans_time_ms_ = 0;
+    ++revision_;
 }
 void Compositor::Draw() {}
 void Compositor::FlushPendingDecodes() {}
