@@ -1133,7 +1133,11 @@ void Compositor::AdvanceAnime(double now_ms, bool *changed) {
         if (st.loop < 0) {
             t = elapsed > 0 ? std::fmod(elapsed, st.total_ms) : 0;
         } else {
-            const double rounds = st.loop == 0 ? 1 : static_cast<double>(st.loop);
+            // The original counts *extra* loops: the counter starts at N and
+            // is decremented after each completed play, stopping when it hits
+            // zero (0x140154fa2: >0 decrement+restart, ==0 return). N=0 plays
+            // once, N=1 plays twice, so total plays = N+1.
+            const double rounds = static_cast<double>(st.loop) + 1.0;
             if (elapsed >= st.total_ms * rounds) t = st.total_ms; // hold last
             else t = elapsed > 0 ? std::fmod(elapsed, st.total_ms) : 0;
         }
