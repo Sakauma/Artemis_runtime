@@ -295,17 +295,19 @@ bool EncodeCheckpointV2(const CheckpointV2& input, std::vector<uint8_t>& output,
                         std::string& error) {
     error.clear();
     output.clear();
-    std::vector<uint8_t> variables, flow, scopes, scene;
+    std::vector<uint8_t> variables, flow, scopes, scene, audio;
     if (!PutVariables(variables, input.variables, error) ||
         !PutFlow(flow, input.flow, error) ||
         !PutScopes(scopes, input.scopes, error) ||
-        !PutScene(scene, input.scene, error)) return false;
+        !PutScene(scene, input.scene, error) ||
+        !PutScene(audio, input.audio, error)) return false;
     output = {'A', 'R', 'C', 'V'};
     Put32(output, 2);
     PutSection(output, variables);
     PutSection(output, flow);
     PutSection(output, scopes);
     PutSection(output, scene);
+    PutSection(output, audio);   // optional section: older saves lack it
     if (output.size() + 4 > kMaxBytes) return Fail(error, "checkpoint is too large");
     Put32(output, crc32(0, output.data(), output.size()));
     return true;
@@ -328,9 +330,15 @@ bool DecodeCheckpointV2(const std::vector<uint8_t>& bytes, CheckpointV2& output,
     CheckpointV2 next;
     Reader variables{bytes, 0, 0, error}, flow{bytes, 0, 0, error};
     Reader scopes{bytes, 0, 0, error}, scene{bytes, 0, 0, error};
+    Reader audio{bytes, 0, 0, error};
     if (!in.Section(variables) || !in.Section(flow) || !in.Section(scopes) || !in.Section(scene)) return false;
+    // Audio is an optional trailing section so saves written before it existed
+    // still load.
+    const bool has_audio = !in.Done();
+    if (has_audio && !in.Section(audio)) return false;
     if (!GetVariables(variables, next.variables) || !GetFlow(flow, next.flow) ||
         !GetScopes(scopes, next.scopes) || !GetScene(scene, next.scene)) return false;
+    if (has_audio && !GetScene(audio, next.audio)) return false;
     if (!in.Done()) return Fail(error, "trailing checkpoint data");
     output = std::move(next);
     return true;

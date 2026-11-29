@@ -44,6 +44,10 @@ struct CheckpointV2 {
     CheckpointFlow flow;
     CheckpointScopes scopes;
     std::vector<SavedCommand> scene;
+    // Audible state ([splay]/[seplay]/[span]/[sepan]/[setonsoundfinish…]) so a
+    // load restores BGM and SE; the original keeps the same tags in its save
+    // object and replays them with r8b=1 (0x140121330).
+    std::vector<SavedCommand> audio;
 };
 
 inline bool operator==(const CheckpointWait& a, const CheckpointWait& b) {

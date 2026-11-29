@@ -33,10 +33,21 @@ bool LuaEngine::TagAudio(const std::string &tag, TagAttrs &m) {
                       op == "vbplay" || op == "bplay" || op == "s2play";
     const std::string channel = bgm ? "bgm" : (m.count("id") ? m.at("id") : "0");
     const int time = m.count("time") ? std::max(0, std::atoi(m.at("time").c_str())) : 0;
+    const bool fade = op == "sfade" || op == "sefade";
+    // Play/stop default the gain to full; a fade without `gain` targets 0 in
+    // the original (it get's the attribute unconditionally -> atoi("") == 0),
+    // i.e. "fade to silence", the opposite of our old 1000 default (0x1400e2fbf).
     const int gain = m.count("gain") ? std::atoi(m.at("gain").c_str()) :
-                     (m.count("volume") ? std::atoi(m.at("volume").c_str()) : 1000);
+                     (m.count("volume") ? std::atoi(m.at("volume").c_str()) :
+                                          (fade ? 0 : 1000));
     const double now = NowMs();
     if (play) {
+        // [seplay skippable=1] — a fast-forward skips it entirely rather than
+        // firing every voice's sound effect (0x1400e35ba).
+        if (op == "seplay" && skip_allowed_ && skip_mode_) {
+            const auto sk = m.find("skippable");
+            if (sk != m.end() && sk->second != "0") return true;
+        }
         if (m.count("file") && !m.at("file").empty()) {
             const bool loop = m.count("loop") ? m.at("loop") == "1" : bgm;
             sounds_->Play(channel, ResolvePackPath(m.at("file")),

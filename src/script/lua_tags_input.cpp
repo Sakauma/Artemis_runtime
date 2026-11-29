@@ -160,7 +160,7 @@ bool LuaEngine::TagCallLua(const std::string &tag, TagAttrs &m) {
 // BGM slot. Arming an id that has never existed is a no-op (0x1400dfeb9), and
 // the event dispatches through `handler`/`function` or `call`+`file`/`label`.
 namespace {
-const char kSoundFinishBgm[] = "\x01bgm";
+const char kSoundFinishBgm[] = "\x01" "bgm";
 } // namespace
 
 bool LuaEngine::TagSoundFinish(const std::string &tag, TagAttrs &m) {

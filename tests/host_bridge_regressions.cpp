@@ -98,9 +98,10 @@ std::vector<uint8_t> BuildPack(const std::vector<FileSpec> &files) {
 // Minimal Audio backend: enough for AudioChannels to track what is playing.
 class SilentAudio : public artc::Audio {
 public:
-    bool Play(const std::string &key, const std::string &, bool, int gain) override {
+    bool Play(const std::string &key, const std::string &file, bool, int gain) override {
         playing_[key] = true;
         last_gain = gain;
+        played_files.push_back(file);
         return true;
     }
     void Stop(const std::string &key) override { playing_.erase(key); }
@@ -111,6 +112,7 @@ public:
     void SetVolume(const std::string &, int gain) override { last_gain = gain; }
     void SetPan(const std::string &, int) override {}
     int last_gain = -1;   // last gain handed to the backend
+    std::vector<std::string> played_files;   // every file the backend was asked for
 
 private:
     std::map<std::string, bool> playing_;
@@ -404,6 +406,84 @@ int main() {
                            "tostring(e:var('s.current_message_layer')))",
                            "check-layer-root"),
               "the empty-stack /chgmsg kept the current layer");
+    }
+
+    // ---- save/load restores the audible state ----------------------------
+    // The original records the playing tags in its save object and replays
+    // them on load (0x140121330); the framework intentionally does not stop
+    // sound on load and never re-issues these tags itself.
+    {
+        SilentAudio out;
+        artc::AudioChannels snd(out);
+        artc::Compositor comp;
+        const fs::path root = fs::temp_directory_path() /
+                              ("artc_audio_ckpt_" + std::to_string(
+                                   std::chrono::steady_clock::now().time_since_epoch().count()));
+        fs::create_directories(root);
+        artc::LuaEngine au;
+        Check(au.Init(&packs, ini, "windows", 1280, 720, &comp, &out, &snd),
+              "lua init for audio checkpoint");
+        au.SetSaveDir(root.string());
+        Check(au.DoString("function onSaveH(e, p) return true end\n"
+                          "function onLoadH(e, p) end\n"
+                          "e:setEventHandler{onSave='onSaveH', onLoad='onLoadH'}",
+                          "audio-ckpt-handlers"),
+              "register save/load handlers");
+        Check(au.DispatchTag("splay", {{"file", ":bgm/a.ogg"}, {"gain", "700"},
+                                       {"time", "0"}}, false),
+              "play BGM a");
+        Check(au.DispatchTag("seplay", {{"id", "3"}, {"file", ":se/b.ogg"},
+                                        {"gain", "800"}, {"time", "0"}}, false),
+              "play SE 3 b");
+        Check(au.SaveSnapshot("save9999.dat"), "save with audio state");
+        Check(au.DispatchTag("sstop", {{"time", "0"}}, false), "stop BGM");
+        Check(au.DispatchTag("seplay", {{"id", "3"}, {"file", ":se/c.ogg"},
+                                        {"gain", "100"}, {"time", "0"}}, false),
+              "play a different SE");
+        out.played_files.clear();
+        Check(au.LoadSnapshot("save9999.dat"), "load with audio state");
+        Check(snd.IsPlaying("bgm"), "BGM is playing after the load");
+        Check(snd.IsPlaying("3"), "SE 3 is playing after the load");
+        bool bgm_a = false, se_b = false;
+        for (const auto &f : out.played_files) {
+            if (f.find("a.ogg") != std::string::npos) bgm_a = true;
+            if (f.find("b.ogg") != std::string::npos) se_b = true;
+        }
+        Check(bgm_a && se_b, "the loaded audio replays the saved files");
+        fs::remove_all(root);
+    }
+
+    // ---- fade without gain targets 0; seplay skippable=1 skips -----------
+    {
+        SilentAudio out;
+        artc::AudioChannels snd(out);
+        artc::LuaEngine au;
+        Check(au.Init(&packs, ini, "windows", 1280, 720, nullptr, &out, &snd),
+              "lua init for fade/skippable");
+        Check(au.DispatchTag("splay", {{"file", ":bgm/x.ogg"}, {"gain", "1000"},
+                                       {"time", "0"}}, false),
+              "play BGM at full volume");
+        au.RunEnterFrame();
+        Check(out.last_gain == 1000, "BGM starts at the requested gain");
+        Check(au.DispatchTag("sfade", {{"time", "0"}}, false), "sfade without gain");
+        au.RunEnterFrame();
+        Check(out.last_gain == 0, "a fade without gain targets silence (got " +
+                                      std::to_string(out.last_gain) + ")");
+        // seplay skippable=1 is dropped while fast-forwarding, kept otherwise.
+        Check(au.DispatchTag("seplay", {{"id", "8"}, {"file", ":se/x.ogg"},
+                                        {"skippable", "1"}, {"time", "0"}}, false),
+              "skippable SE while not skipping");
+        Check(snd.IsPlaying("8"), "not skipping: the skippable SE plays");
+        Check(au.DispatchTag("skip", {{"allow", "1"}}, false), "engage skip");
+        Check(au.DispatchTag("seplay", {{"id", "9"}, {"file", ":se/y.ogg"},
+                                        {"skippable", "1"}, {"time", "0"}}, false),
+              "skippable SE while skipping");
+        Check(!snd.IsPlaying("9"), "skipping: the skippable SE is dropped");
+        Check(au.DispatchTag("seplay", {{"id", "10"}, {"file", ":se/z.ogg"},
+                                        {"time", "0"}}, false),
+              "non-skippable SE while skipping");
+        Check(snd.IsPlaying("10"), "a plain SE still plays while skipping");
+        Check(au.DispatchTag("skip", {{"allow", "0"}}, false), "disengage skip");
     }
 
     // ---- exec window commands go to the host ---------------------------

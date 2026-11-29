@@ -14,6 +14,7 @@
 #include "script/pluto_lua.h"
 #include "script/pluto_codec.h"
 #include "save/native_save.h"
+#include "save/checkpoint.h"
 #include "util/save_storage.h"
 #include "save/save_metadata.h"
 #include "script/runtime_state.h"
@@ -2218,7 +2219,7 @@ void LuaEngine::UpdateEmotes() {
 // `sesys_voiceend` etc. after seplay; fire each once its voice has ended.
 void LuaEngine::PollSoundFinish() {
     if (onsoundfinish_.empty() || !sounds_) return;
-    const char kBgmKey[] = "\x01bgm";
+    const char kBgmKey[] = "\x01" "bgm";
     std::vector<std::pair<std::string, std::map<std::string, std::string>>> due;
     for (auto it = onsoundfinish_.begin(); it != onsoundfinish_.end();) {
         const std::string watch = it->first == kBgmKey ? "bgm" : it->first;
@@ -2338,6 +2339,34 @@ void LuaEngine::LoadSystemData() {
     if(repaired) {Log(kLogInfo,"save: recovered empty compatibility-slot dates from file times");SaveSystemData();}
     Log(kLogInfo,"save: restored variables from "+source);
 }
+void LuaEngine::CaptureAudioCheckpoint(std::vector<SavedCommand> &out) const {
+    if (!sounds_) return;
+    for (const auto &v : sounds_->Snapshot()) {
+        SavedCommand play;
+        const bool bgm = v.channel == "bgm";
+        play.name = bgm ? "splay" : "seplay";
+        play.attrs["file"] = v.file;
+        play.attrs["loop"] = v.loop ? "1" : "0";
+        play.attrs["gain"] = std::to_string(v.gain);
+        play.attrs["time"] = "0";
+        if (!bgm) play.attrs["id"] = v.channel;
+        out.push_back(std::move(play));
+        if (v.pan != 0) {
+            SavedCommand pan;
+            pan.name = bgm ? "span" : "sepan";
+            pan.attrs["pan"] = std::to_string(v.pan);
+            pan.attrs["time"] = "0";
+            if (!bgm) pan.attrs["id"] = v.channel;
+            out.push_back(std::move(pan));
+        }
+    }
+    for (const auto &e : onsoundfinish_) {
+        SavedCommand cmd{"setonsoundfinish", {e.second.begin(), e.second.end()}};
+        if (e.first != "\x01" "bgm") cmd.attrs["id"] = e.first;
+        out.push_back(std::move(cmd));
+    }
+}
+
 bool LuaEngine::SaveSnapshot(const std::string& file) {
     const auto path=SavePath(save_dir_,file);
     const auto handler=event_handlers_.find("onSave");
@@ -2359,6 +2388,7 @@ bool LuaEngine::SaveSnapshot(const std::string& file) {
     if(compositor_ && !compositor_->CaptureScene(checkpoint.scene,error)) {
         Log(kLogError,"save: unsupported scene state: "+error);return false;
     }
+    CaptureAudioCheckpoint(checkpoint.audio);
     for(const auto& layer:lyevents_) for(const auto& event:layer.second) {
         const auto& entry=event.second;
         SavedCommand command{"lyevent",{entry.attrs.begin(),entry.attrs.end()}};
@@ -2401,6 +2431,20 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
         if(compositor_ && !compositor_->ValidateScene(checkpoint.scene,error)) {
             Log(kLogError,"load: invalid scene: "+error);return false;
         }
+        for(const auto& command:checkpoint.audio) {
+            const bool play=command.name=="splay"||command.name=="seplay";
+            const bool pan=command.name=="span"||command.name=="sepan";
+            const bool event=command.name=="setonsoundfinish"||command.name=="delonsoundfinish";
+            if(!play && !pan && !event) {
+                Log(kLogError,"load: invalid audio command "+command.name);return false;
+            }
+            if(play) {
+                const auto file=command.attrs.find("file");
+                if(file==command.attrs.end() || file->second.empty()) {
+                    Log(kLogError,"load: audio command without file");return false;
+                }
+            }
+        }
         for(const auto& command:checkpoint.scene) if(command.name=="lyevent") {
             const auto id=command.attrs.find("id"),type=command.attrs.find("type");
             if(id==command.attrs.end() || id->second.empty() || type==command.attrs.end() || type->second.empty()) {
@@ -2431,6 +2475,11 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
         if(compositor_ && !compositor_->RestoreScene(checkpoint.scene,error)) {
             Log(kLogError,"load: scene restore failed: "+error);return false;
         }
+        // Restore the audible state the save recorded (BGM/SE/sound-finish
+        // events). The framework deliberately does not stop sound on load and
+        // never re-issues these tags, so the engine owns this.
+        for(const auto& command:checkpoint.audio)
+            DispatchTag(command.name,{command.attrs.begin(),command.attrs.end()},false);
         // Decoded video layers are pixels, not files: restart them through the
         // normal video tag so animated overlays survive a load.
         for(const auto& command:checkpoint.scene) if(command.name=="video") {

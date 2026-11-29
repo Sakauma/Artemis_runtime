@@ -27,6 +27,15 @@ public:
     void Fade(const std::string& channel, int gain, int time_ms, double now_ms);
     void Pan(const std::string& channel, int pan, int time_ms, double now_ms);
     bool IsPlaying(const std::string& channel) const;
+    // Audible state of the live channels (for the save checkpoint): the file,
+    // loop flag and current gain/pan targets. The original keeps the same tags
+    // in its save object and replays them on load.
+    struct VoiceState {
+        std::string channel, file;
+        bool loop = false;
+        int gain = 1000, pan = 0;
+    };
+    std::vector<VoiceState> Snapshot() const;
     // True once the channel has been used at least once — the original's
     // channel table, which [setonsoundfinish] requires before arming.
     bool HasChannel(const std::string& channel) const { return known_.count(channel) != 0; }
@@ -45,6 +54,8 @@ private:
     };
     struct Voice {
         std::string channel;
+        std::string file;
+        bool loop = false;
         Ramp gain, pan;
         int last_gain = -1, last_pan = 2001;
         bool stopping = false;

@@ -38,6 +38,7 @@ class Compositor;
 class VideoPlayer;
 class EmotePlayer;
 class Audio;
+struct SavedCommand;
 class AudioChannels;
 class AsbRunner;
 
@@ -295,6 +296,10 @@ public:
     // the [save] tag / a [reset] reboot.
     bool SaveSystemData();
     bool SaveSnapshot(const std::string& file);
+    // Record what is audible right now as checkpoint commands, and replay
+    // them on load (the original keeps the same tag tables in its save
+    // object; a load must restore BGM/SE, not just the scene).
+    void CaptureAudioCheckpoint(std::vector<SavedCommand> &out) const;
     void LoadSystemData();
     bool LoadSnapshot(const std::string& file);
 
