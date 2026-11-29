@@ -66,6 +66,11 @@ public:
     // Dispatch an engine tag through the e:tag bridge (iet [tag ...] lines).
     // `apply_filter` is false for engine-internal queued tags (eqwait drains)
     // so the framework's tag filter cannot re-enqueue itself.
+    // Run the tag filter (function or per-tag table). Returns 0 allow, 1 block,
+    // 2 replace (fills *replacement).
+    int FilterTag(const std::string &tag,
+                  const std::vector<std::pair<std::string, std::string>> &attrs,
+                  std::string *replacement);
     bool DispatchTag(const std::string &tag,
                      const std::vector<std::pair<std::string, std::string>> &attrs,
                      bool apply_filter = true);
@@ -364,6 +369,9 @@ private:
     bool TagUnison(const std::string &tag, TagAttrs &m);
     // audio (lua_tags_audio.cpp)
     bool TagAudio(const std::string &tag, TagAttrs &m);
+    // Output volume factor for a script channel: s.bgmvol for the BGM slot,
+    // s.sevol x s.segain.<id> for SE channels (HENPRI.exe 0x1400ae870).
+    float AudioScaleFor(const std::string &channel) const;
     bool TagAllSoundStopRaw(lua_State *L);
     // layers / transitions / video (lua_tags_layer.cpp)
     bool TagLyrenameRaw(lua_State *L);
@@ -423,11 +431,6 @@ private:
     static int l_setEventHandler(lua_State *L);
     static int l_setEventFilter(lua_State *L);
     static int l_setTagFilter(lua_State *L);
-    // Run the tag filter (function or per-tag table). Returns 0 allow, 1 block,
-    // 2 replace (fills *replacement).
-    int FilterTag(const std::string &tag,
-                  const std::vector<std::pair<std::string, std::string>> &attrs,
-                  std::string *replacement);
     bool FilterEvent(const std::string& kind,
                      const std::vector<std::pair<std::string, std::string>>& attrs);
     int event_filter_ref_ = -2; // LUA_NOREF

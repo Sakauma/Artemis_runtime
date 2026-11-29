@@ -540,45 +540,6 @@ int main() {
     const auto& face=c.Layers().back();
     Check(face.u0==0 && face.v0==0 && face.u1==1 && face.v1==1,
           "new surface discards old crop UVs");
-    // [lyprop clickablethreshold] — hit testing samples the image alpha: the
-    // fixture mask.tga is opaque in one half and 50% in the other, so a
-    // threshold of 200 must separate them.
-    {
-        artc::Compositor hit;
-        hit.Init(32,32);
-        hit.SetPackManager(&packs);
-        Check(hit.LoadImage("clk","mask.tga"),"load clickable threshold layer");
-        Check(hit.SetProps("clk",{{"left","0"},{"top","0"},{"clickablethreshold","200"}}),
-              "set clickable threshold");
-        hit.Draw();
-        const bool top=hit.HitLayer(2,2)=="clk";
-        const bool bottom=hit.HitLayer(2,6)=="clk";
-        Check(top!=bottom,"threshold rejects the semi-transparent half");
-        Check(hit.SetProps("clk",{{"clickablethreshold","0"}}),"clear clickable threshold");
-        Check(hit.HitLayer(2,2)=="clk" && hit.HitLayer(2,6)=="clk",
-              "threshold 0 keeps the plain rectangle hit test");
-        hit.Shutdown();
-    }
-    // [lyc mask=…] — the mask alpha multiplies the image alpha. mask.tga is
-    // opaque in one half and 50% in the other, so the effective alpha shows
-    // through the hit test exactly like the unmasked case above.
-    {
-        artc::Compositor masked;
-        masked.Init(32,32);
-        masked.SetPackManager(&packs);
-        Check(masked.LoadImageMasked("mk","small.tga","mask.tga"),
-              "load a masked image");
-        Check(masked.SetProps("mk",{{"left","0"},{"top","0"},{"clickablethreshold","200"}}),
-              "threshold on the masked image");
-        masked.Draw();
-        const bool a=masked.HitLayer(1,0)=="mk";
-        const bool b=masked.HitLayer(1,1)=="mk";
-        Check(a!=b,"mask alpha reaches the hit test");
-        Check(masked.LoadImageMasked("mk2","small.tga","missing-mask.tga")==false,
-              "a missing mask fails the load");
-        Check(masked.GetLayerInfo("mk2").found==false,"no layer is created without its mask");
-        masked.Shutdown();
-    }
     Check(At(16,9)[0]==255 && At(18,9)[2]==255,
           "smaller replacement retains layer position and parent transform");
     Check(!c.LoadImage("3.1","missing.png"),"missing replacement fails");
@@ -1740,5 +1701,43 @@ int main() {
     eglMakeCurrent(d,EGL_NO_SURFACE,EGL_NO_SURFACE,EGL_NO_CONTEXT);
     eglDestroyContext(d,ctx); eglDestroySurface(d,surface); eglTerminate(d);
 #endif
+    // [lyprop clickablethreshold] — hit testing samples the image alpha: the
+    // fixture mask.tga is opaque in one half and 50% in the other, so a
+    // threshold of 200 must separate them.
+    {
+        artc::Compositor hit;
+        hit.Init(32,32);
+        hit.SetPackManager(&packs);
+        Check(hit.LoadImage("clk","mask.tga"),"load clickable threshold layer");
+        hit.SetProps("clk",{{"left","0"},{"top","0"},{"clickablethreshold","200"}});
+        hit.Draw();
+        const bool top=hit.HitLayer(2,2)=="clk";
+        const bool bottom=hit.HitLayer(2,6)=="clk";
+        Check(top!=bottom,"threshold rejects the semi-transparent half");
+        hit.SetProps("clk",{{"clickablethreshold","0"}});
+        Check(hit.HitLayer(2,2)=="clk" && hit.HitLayer(2,6)=="clk",
+              "threshold 0 keeps the plain rectangle hit test");
+        hit.Shutdown();
+    }
+    // [lyc mask=…] — the mask alpha multiplies the image alpha. mask.tga is
+    // opaque in one half and 50% in the other, so the effective alpha shows
+    // through the hit test exactly like the unmasked case above.
+    {
+        artc::Compositor masked;
+        masked.Init(32,32);
+        masked.SetPackManager(&packs);
+        Check(masked.LoadImageMasked("mk","small.tga","mask.tga"),
+              "load a masked image");
+        masked.SetProps("mk",{{"left","0"},{"top","0"},{"clickablethreshold","200"}});
+        masked.Draw();
+        const bool a=masked.HitLayer(1,0)=="mk";
+        const bool b=masked.HitLayer(1,1)=="mk";
+        Check(a!=b,"mask alpha reaches the hit test");
+        Check(masked.LoadImageMasked("mk2","small.tga","missing-mask.tga")==false,
+              "a missing mask fails the load");
+        Check(masked.GetLayerInfo("mk2").found==false,"no layer is created without its mask");
+        masked.Shutdown();
+    }
+
     std::cout << "retained framebuffer regression passed\n";
 }

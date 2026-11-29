@@ -734,6 +734,28 @@ bool AsbRunner::ExecuteOneLine(LuaEngine& lua) {
         lua.CallEvent(attr("function"), params, false);
     }
     else if (line.command == "jump" || line.command == "call") {
+        // The framework installs an engine-level tag filter (e:setTagFilter)
+        // and its tags.jump returns 1 when `cond` is false, which is how
+        // conditional jumps work in the original (the native handler never
+        // reads cond). A native short-circuit here bypassed that filter, so
+        // [jump cond=…] always jumped.
+        std::vector<std::pair<std::string, std::string>> params;
+        params.reserve(line.attrs.size());
+        for (const auto &kv : line.attrs) params.emplace_back(kv.first, kv.second);
+        std::string replacement;
+        const int filtered = lua.FilterTag(line.command, params, &replacement);
+        if (filtered == 1) {
+            // Vetoed: the tag was consumed without moving the cursor, so
+            // step past it like any other dispatched tag.
+            if (before == flow_revision_ && !halted_) Advance();
+            return true;
+        }
+        if (filtered == 2 && !replacement.empty() && replacement != "jump" &&
+            replacement != "call") {
+            lua.DispatchTag(replacement, line.attrs, false);
+            if (before == flow_revision_ && !halted_) Advance();
+            return true;
+        }
         const std::string file = attr("file").empty() ? current_file_ : attr("file");
         const bool ok = line.command == "call" ? Call(file, attr("label")) : Jump(file, attr("label"));
         if (!ok) Halt();

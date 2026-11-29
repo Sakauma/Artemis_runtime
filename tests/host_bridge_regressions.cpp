@@ -97,8 +97,9 @@ std::vector<uint8_t> BuildPack(const std::vector<FileSpec> &files) {
 // Minimal Audio backend: enough for AudioChannels to track what is playing.
 class SilentAudio : public artc::Audio {
 public:
-    bool Play(const std::string &key, const std::string &, bool, int) override {
+    bool Play(const std::string &key, const std::string &, bool, int gain) override {
         playing_[key] = true;
+        last_gain = gain;
         return true;
     }
     void Stop(const std::string &key) override { playing_.erase(key); }
@@ -106,8 +107,9 @@ public:
         const auto it = playing_.find(key);
         return it != playing_.end() && it->second;
     }
-    void SetVolume(const std::string &, int) override {}
+    void SetVolume(const std::string &, int gain) override { last_gain = gain; }
     void SetPan(const std::string &, int) override {}
+    int last_gain = -1;   // last gain handed to the backend
 
 private:
     std::map<std::string, bool> playing_;
@@ -401,6 +403,42 @@ int main() {
                            "tostring(e:var('s.current_message_layer')))",
                            "check-layer-root"),
               "the empty-stack /chgmsg kept the current layer");
+    }
+
+    // ---- volume factors: s.sevol x s.segain.<id> / s.bgmvol --------------
+    // The original multiplies every voice by its manager's master volume and,
+    // for SE channels, by s.segain.<id> (HENPRI.exe 0x1400ae870). This title's
+    // config sliders write those variables; without them the sliders did
+    // nothing and SE played at 1/0.95 too loud.
+    {
+        SilentAudio out;
+        artc::AudioChannels snd(out);
+        artc::LuaEngine vol;
+        Check(vol.Init(&packs, ini, "windows", 1280, 720, nullptr, &out, &snd),
+              "lua init for volume");
+        Check(vol.DoString("e:tag{'var', name='s.sevol', data='400'};"
+                           "e:tag{'var', name='s.segain.7', data='500'}",
+                           "set-volumes"),
+              "set the SE master and channel factors");
+        Check(vol.DispatchTag("seplay", {{"id", "7"}, {"file", ":se/x.ogg"},
+                                         {"gain", "1000"}, {"time", "0"}}, false),
+              "seplay with volume factors");
+        vol.RunEnterFrame();
+        Check(out.last_gain == 200, "SE gain is gain x sevol x segain (got " +
+                                        std::to_string(out.last_gain) + ")");
+        Check(vol.DoString("e:tag{'var', name='s.sevol', data='800'}", "raise-sevol"),
+              "raise the SE master at runtime");
+        vol.RunEnterFrame();
+        Check(out.last_gain == 400, "a master change re-scales the playing voice (got " +
+                                        std::to_string(out.last_gain) + ")");
+        Check(vol.DoString("e:tag{'var', name='s.bgmvol', data='600'}", "set-bgmvol"),
+              "set the BGM master");
+        Check(vol.DispatchTag("splay", {{"file", ":bgm/x.ogg"}, {"gain", "1000"},
+                                        {"time", "0"}}, false),
+              "splay with the BGM master");
+        vol.RunEnterFrame();
+        Check(out.last_gain == 600, "BGM gain is gain x bgmvol (got " +
+                                        std::to_string(out.last_gain) + ")");
     }
 
     // ---- trans: type=0 cuts immediately, input=0 makes the wait unskippable

@@ -16,7 +16,8 @@ bool AudioChannels::Play(const std::string& channel, const std::string& file,
     time = std::max(time, 0);
     const std::string key = "track:" + std::to_string(++serial_);
     // Retain the current track if opening its replacement fails.
-    if (!output_.Play(key, file, loop, time > 0 ? 0 : gain)) return false;
+    const int initial = static_cast<int>(std::lround(gain * ScaleFor(channel)));
+    if (!output_.Play(key, file, loop, time > 0 ? 0 : initial)) return false;
     Stop(channel, crossfade ? time : 0, now);
     Voice v;
     v.channel = channel;
@@ -80,12 +81,19 @@ void AudioChannels::Update(double now) {
             it = voices_.erase(it);
             continue;
         }
-        const int gain = static_cast<int>(std::lround(v.gain.At(now)));
+        const int gain = static_cast<int>(
+            std::lround(v.gain.At(now) * ScaleFor(v.channel)));
         const int pan = static_cast<int>(std::lround(v.pan.At(now)));
         if (gain != v.last_gain) { output_.SetVolume(it->first, gain); v.last_gain = gain; }
         if (pan != v.last_pan) { output_.SetPan(it->first, pan); v.last_pan = pan; }
         ++it;
     }
+}
+
+float AudioChannels::ScaleFor(const std::string& channel) const {
+    if (!scale_provider_) return 1.0f;
+    const float s = scale_provider_(channel);
+    return std::isfinite(s) ? std::clamp(s, 0.0f, 2.0f) : 1.0f;
 }
 
 void AudioChannels::Reset() {

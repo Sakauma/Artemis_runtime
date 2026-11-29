@@ -2,6 +2,7 @@
 
 #include "audio/audio.h"
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 
@@ -12,6 +13,14 @@ namespace artc {
 class AudioChannels {
 public:
     explicit AudioChannels(Audio& output) : output_(output) {}
+    // Per-channel volume factor from the script's system variables
+    // (s.bgmvol / s.sevol / s.segain.<id>). The engine installs it; voices are
+    // re-scaled on every update, so a config slider change takes effect on the
+    // sound that is already playing (the original applies the manager volume
+    // at output time the same way).
+    void SetScaleProvider(std::function<float(const std::string&)> f) {
+        scale_provider_ = std::move(f);
+    }
     bool Play(const std::string& channel, const std::string& file, bool loop,
               int gain, int time_ms, double now_ms, bool crossfade = false);
     void Stop(const std::string& channel, int time_ms, double now_ms);
@@ -37,7 +46,9 @@ private:
         int last_gain = -1, last_pan = 2001;
         bool stopping = false;
     };
+    float ScaleFor(const std::string& channel) const;
     Audio& output_;
+    std::function<float(const std::string&)> scale_provider_;
     uint64_t serial_ = 0;
     std::map<std::string, Voice> voices_;
     std::map<std::string, std::string> current_;

@@ -830,6 +830,15 @@ bool LuaEngine::Init(PackManager *packs, const Ini &systemIni,
     // Non-owning: EngineContext constructs and initializes Audio/AudioChannels.
     audio_ = audio;
     sounds_ = sounds;
+    if (sounds_) {
+        // The original multiplies every voice by the manager's master volume
+        // (s.bgmvol / s.sevol) and, for SE channels, by s.segain.<id>
+        // (0x1400ae870). Scaling at output time keeps config slider changes
+        // effective on already-playing sound.
+        sounds_->SetScaleProvider(
+            [this](const std::string &channel) { return AudioScaleFor(channel); });
+    }
+
     // Optional project tag.ini: positional parameter names for line tags.
     {
         std::vector<uint8_t> tag_ini;
@@ -991,6 +1000,22 @@ bool LuaEngine::Init(PackManager *packs, const Ini &systemIni,
         " end\n"
         "end", "movie-shim");
     return true;
+}
+
+float LuaEngine::AudioScaleFor(const std::string &channel) const {
+    auto read = [this](const std::string &key, int def) {
+        const auto it = vars_.find(key);
+        if (it != vars_.end()) return std::atoi(it->second.c_str());
+        if (key.rfind("s.", 0) == 0) {
+            const auto s = sysvals_.find(key.substr(2));
+            if (s != sysvals_.end()) return std::atoi(s->second.c_str());
+        }
+        return def;
+    };
+    if (channel == "bgm") return std::max(0, read("s.bgmvol", 1000)) / 1000.0f;
+    const float sevol = std::max(0, read("s.sevol", 1000)) / 1000.0f;
+    const float segain = std::max(0, read("s.segain." + channel, 1000)) / 1000.0f;
+    return sevol * segain;
 }
 
 LuaEngine::LuaEngine() = default;

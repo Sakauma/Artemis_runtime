@@ -150,6 +150,10 @@ int main() {
         std::vector<uint8_t> bytes = BuildPack({
             {"system.ini", "[ANDROID]\nWIDTH=1280\nHEIGHT=720\n"},
             // linear + 3-deep nested call/return (jump skips dead code)
+            // conditional jump: the framework filter vetoes [jump cond=…]
+            {"cond.iet",
+             "*start\n[stepC1]\n[jump cond=\"no\" label=\"skip\"]\n[stepC2]\n[stop]\n"
+             "*skip\n[stepCDead]\n[stop]\n"},
             {"main.iet",
              "*start\n[step1]\n[jump label=\"mid\"]\n[stepDead]\n"
              "*mid\n[call label=\"a\"]\n[stepF]\n[return]\n"
@@ -236,6 +240,31 @@ int main() {
                                             "stepD", "stepE", "stepF"};
         Check(steps == want, "nested call/return executes in order");
         Check(!trace.has("stepDead"), "jump skips intermediate code");
+    }
+
+    // ---- 1b) conditional jump goes through the framework tag filter -------
+    // The native runner used to short-circuit jump/call, so the framework's
+    // tags.jump (which returns 1 when cond is false) never ran and
+    // [jump cond=…] always jumped. The filter must be able to veto it.
+    {
+        Trace trace;
+        artc::SetLogSink([&trace](int, const std::string &m) { trace.lines.push_back(m); });
+        artc::LuaEngine lua;
+        Check(lua.Init(&packs, ini, "android", 1280, 720), "lua init (cond jump)");
+        Check(lua.DoString(
+                  "local filters = {}\n"
+                  "function filters.jump(e, p) if p.cond == 'no' then return 1 end return 0 end\n"
+                  "e:setTagFilter(filters)", "cond-jump-filter"),
+              "install the jump filter");
+        artc::AsbRunner runner;
+        runner.SetPackSource(&packs);
+        Check(runner.Jump("cond.iet", "start"), "jump to cond:start");
+        Run(runner, lua);
+        artc::SetLogSink(nullptr);
+        const auto steps = OnlyStepsWithPrefix(trace.steps(), "step");
+        const std::vector<std::string> want{"stepC1", "stepC2"};
+        Check(steps == want, "a vetoed conditional jump falls through");
+        Check(!trace.has("stepCDead"), "the vetoed jump left the cursor alone");
     }
 
     // ---- 2) cross-file call/return ----------------------------------------
