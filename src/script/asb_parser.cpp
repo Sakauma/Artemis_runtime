@@ -745,6 +745,32 @@ bool AsbRunner::ExecuteOneLine(LuaEngine& lua) {
         Advance();
         return true;
     }
+    // The original dispatches **every** tag through the caller's TagFilter
+    // (0x1400c5e75) before the registry lookup and the macro fallback, so a
+    // framework hook sees control tags (stop/if/loop/…) and macro names too.
+    // Synthetic compiled-flow records (\x0bgoto / \x0bindex) and the internal
+    // [lua] chunk never existed in the original instruction stream.
+    {
+        const bool synthetic = !line.command.empty() && line.command[0] == '\x0b';
+        if (!synthetic && line.command != "\x02LUA") {
+            std::vector<std::pair<std::string, std::string>> params;
+            params.reserve(line.attrs.size());
+            for (const auto &kv : line.attrs) params.emplace_back(kv.first, kv.second);
+            std::string replacement;
+            const int filtered = lua.FilterTag(line.command, params, &replacement);
+            if (filtered == 1) {
+                // Consumed: the cursor steps past the tag, like the original's
+                // "handled by the filter" path.
+                if (before == flow_revision_ && !halted_) Advance();
+                return true;
+            }
+            if (filtered == 2 && !replacement.empty() && replacement != line.command) {
+                lua.DispatchTag(replacement, line.attrs, false);
+                if (before == flow_revision_ && !halted_) Advance();
+                return true;
+            }
+        }
+    }
     // Compiled control flow. Text .iet scripts have no \x0bindex metadata, so
     // this only engages for compiled records and leaves text behavior intact.
     const std::string index_attr =
@@ -766,33 +792,15 @@ bool AsbRunner::ExecuteOneLine(LuaEngine& lua) {
         lua.CallEvent(attr("function"), params, false);
     }
     else if (line.command == "jump" || line.command == "call") {
-        // The framework installs an engine-level tag filter (e:setTagFilter)
-        // and its tags.jump returns 1 when `cond` is false, which is how
-        // conditional jumps work in the original (the native handler never
-        // reads cond). A native short-circuit here bypassed that filter, so
-        // [jump cond=…] always jumped.
-        std::vector<std::pair<std::string, std::string>> params;
-        params.reserve(line.attrs.size());
-        for (const auto &kv : line.attrs) params.emplace_back(kv.first, kv.second);
-        std::string replacement;
-        const int filtered = lua.FilterTag(line.command, params, &replacement);
-        if (filtered == 1) {
-            // Vetoed: the tag was consumed without moving the cursor, so
-            // step past it like any other dispatched tag.
-            if (before == flow_revision_ && !halted_) Advance();
-            return true;
-        }
-        if (filtered == 2 && !replacement.empty() && replacement != "jump" &&
-            replacement != "call") {
-            lua.DispatchTag(replacement, line.attrs, false);
-            if (before == flow_revision_ && !halted_) Advance();
-            return true;
-        }
+        // The framework's tags.jump/tags.call run in the shared TagFilter pass
+        // above (cond= is evaluated there; a veto never reaches this branch).
         const std::string file = attr("file").empty() ? current_file_ : attr("file");
         const bool ok = line.command == "call" ? Call(file, attr("label")) : Jump(file, attr("label"));
         if (!ok) Halt();
         return ok;
-    } else if (line.command == "stop" && line.attrs.empty()) {
+    } else if (line.command == "stop") {
+        // The framework's tags.stop can consume the tag (quick-skip) before we
+        // get here; once through the filter a [stop] always halts.
         Halt();
         lua.NotifyScriptStop();
         return true;

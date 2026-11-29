@@ -6,6 +6,24 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Script runtime
+
+- The native ASB/IET runner now runs **every** instruction through the
+  framework's tag filter before its built-in dispatch and macro fallback, the
+  way the original does at `0x1400c5e75` (before the registry lookup). Only
+  the synthetic compiled-flow records (`\x0bgoto`/`\x0bindex`) and the
+  internal `[lua]` chunk are exempt. Consequences: the framework's
+  `tags.stop` (quick-skip `exskip`) can consume a `[stop]`; a `[stop]` with
+  attributes now halts instead of falling through; `tags.jump`/`tags.call`
+  are evaluated once (the old duplicate pre-filter is gone); macro names are
+  filtered too.
+- `notes/vm-opcodes.md` (port workspace) records the reverse-engineered
+  interpreter: there is no numeric opcode — a script is a stream of tag
+  records dispatched by name; the 15-state suspend table lives at
+  `0x1400c22cc`, the frame driver at `0x1400c0470`, fetch at
+  `0x1400c0a45`, one-instruction exec at `0x1400c5710`, registry at
+  `ctx+0x50`.
+
 ### Tags
 
 - The second audit round (42 `seton*`/`delon*` names, 13 `call` + 1 `jmp`
