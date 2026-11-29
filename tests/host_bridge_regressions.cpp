@@ -98,9 +98,10 @@ std::vector<uint8_t> BuildPack(const std::vector<FileSpec> &files) {
 // Minimal Audio backend: enough for AudioChannels to track what is playing.
 class SilentAudio : public artc::Audio {
 public:
-    bool Play(const std::string &key, const std::string &file, bool, int gain) override {
+    bool Play(const std::string &key, const std::string &file, bool loop, int gain) override {
         playing_[key] = true;
         last_gain = gain;
+        last_loop = loop;
         played_files.push_back(file);
         return true;
     }
@@ -112,6 +113,7 @@ public:
     void SetVolume(const std::string &, int gain) override { last_gain = gain; }
     void SetPan(const std::string &, int) override {}
     int last_gain = -1;   // last gain handed to the backend
+    bool last_loop = false;   // loop flag handed to the backend
     std::vector<std::string> played_files;   // every file the backend was asked for
 
 private:
@@ -425,6 +427,24 @@ int main() {
                            "tostring(e:var('s.current_message_layer')))",
                            "check-layer-root"),
               "the empty-stack /chgmsg kept the current layer");
+    }
+
+    // ---- audio loop semantics: present and not the one-byte "0" ---------
+    {
+        SilentAudio out;
+        artc::AudioChannels snd(out);
+        artc::LuaEngine au;
+        Check(au.Init(&packs, ini, "windows", 1280, 720, nullptr, &out, &snd),
+              "lua init for audio loop");
+        Check(au.DispatchTag("splay", {{"file", ":bgm/x.ogg"}, {"loop", "2"}}, false),
+              "splay loop=2");
+        Check(out.last_loop, "a multi-byte loop value loops");
+        Check(au.DispatchTag("splay", {{"file", ":bgm/y.ogg"}, {"loop", "0"}}, false),
+              "splay loop=0");
+        Check(!out.last_loop, "the one-byte value 0 does not loop");
+        Check(au.DispatchTag("seplay", {{"id", "7"}, {"file", ":se/z.ogg"}}, false),
+              "seplay without loop");
+        Check(!out.last_loop, "SE defaults to one-shot");
     }
 
     // ---- command-skip: status variable and setoncommandskipin/out -------

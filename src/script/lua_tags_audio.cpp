@@ -49,7 +49,11 @@ bool LuaEngine::TagAudio(const std::string &tag, TagAttrs &m) {
             if (sk != m.end() && sk->second != "0") return true;
         }
         if (m.count("file") && !m.at("file").empty()) {
-            const bool loop = m.count("loop") ? m.at("loop") == "1" : bgm;
+            // loop is "present and not the one-byte string '0'"
+            // (0x1400e241f): "2", "true" or any multi-byte value loop.
+            const bool loop = m.count("loop")
+                                  ? !(m.at("loop").size() == 1 && m.at("loop")[0] == '0')
+                                  : bgm;
             sounds_->Play(channel, ResolvePackPath(m.at("file")),
                            loop, gain, time, now, op == "sxfade");
         }
