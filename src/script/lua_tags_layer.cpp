@@ -51,12 +51,49 @@ bool LuaEngine::TagLyEvent(const std::string &tag, TagAttrs &m) {
     return true;
 }
 
+namespace {
+// [lyc color=…] — strtoul base 16; exactly six hex digits (or "0x" + six)
+// means an opaque RGB colour, otherwise the value is 0xAARRGGBB
+// (HENPRI.exe 0x1400d5bfb decides that before 0x1400d5c1e's 0xff000000).
+uint32_t ParseLayerColor(const std::string &s) {
+    const bool prefixed = s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
+    const size_t digits = s.size() - (prefixed ? 2 : 0);
+    const uint32_t c = static_cast<uint32_t>(std::strtoul(s.c_str(), nullptr, 16));
+    return digits == 6 ? (c | 0xFF000000u) : c;
+}
+} // namespace
+
+// [lyc] — create a layer. The original tries `file` through the resource
+// manager first; when that fails it needs width+height+color and builds a
+// solid bitmap (0x1400d5962 / 0x1400d59b2–0x1400d5d40). Either way the new
+// layer is anchored at the centre of its bitmap (0x1400d601e) and a same-id
+// layer is deleted first via lydel (0x1400d608b).
 bool LuaEngine::TagLyCreate(const std::string &tag, TagAttrs &m) {
-    if (!compositor_ || !m.count("id") || !m.count("file")) return false;
-    if (packs_) {
-        compositor_->SetPackManager(packs_);
-        compositor_->LoadImage(m["id"], ResolvePackPath(m["file"]));
+    if (!compositor_ || !m.count("id")) return false;
+    const std::string id = m["id"];
+    compositor_->DeleteLayerExact(id);
+    const auto file = m.find("file");
+    if (file != m.end() && !file->second.empty()) {
+        if (packs_) {
+            compositor_->SetPackManager(packs_);
+            compositor_->LoadImage(id, ResolvePackPath(file->second));
+        }
+        compositor_->SetLayerAnchorCenter(id);
+        return true;
     }
+    const auto width = m.find("width");
+    const auto height = m.find("height");
+    const auto color = m.find("color");
+    const int w = width == m.end() ? 0 : std::atoi(width->second.c_str());
+    const int h = height == m.end() ? 0 : std::atoi(height->second.c_str());
+    if (w < 1 || h < 1 || color == m.end() || color->second.empty()) {
+        // The original reports "指定されたファイルは見つからないか、非対応形式です。"
+        // and continues; the script expects no layer.
+        Log(kLogWarn, "lyc: no image file and no usable width/height/color: " + id);
+        return false;
+    }
+    compositor_->LoadSolidImage(id, w, h, ParseLayerColor(color->second));
+    compositor_->SetLayerAnchorCenter(id);
     return true;
 }
 

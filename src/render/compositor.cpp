@@ -1182,6 +1182,8 @@ Compositor::LayerInfo Compositor::GetLayerInfo(const std::string &id) const {
         info.yscale = l.sy * 100.0f;
         info.rotate = l.rotate;
         info.alpha = l.alpha * 255.0f;
+        info.anchorx = l.ax;
+        info.anchory = l.ay;
     }
     return info;
 }
@@ -3129,6 +3131,62 @@ void Compositor::SetLayerEmoteTree(const std::string &id, bool on) {
     }
 }
 
+bool Compositor::LoadSolidImage(const std::string &id, int w, int h, uint32_t argb) {
+    ++revision_;
+    if (w < 1 || h < 1) return false;
+    uint32_t tex = 0;
+    if (gl_ready_) {
+        std::vector<uint8_t> px(size_t(w) * size_t(h) * 4);
+        const uint8_t a = (argb >> 24) & 0xFF, r = (argb >> 16) & 0xFF,
+                      g = (argb >> 8) & 0xFF, b = argb & 0xFF;
+        for (size_t i = 0; i < px.size(); i += 4) {
+            px[i] = r; px[i + 1] = g; px[i + 2] = b; px[i + 3] = a;
+        }
+        tex = CreateTexture(px.data(), w, h);
+    }
+    for (auto &l : layers_) {
+        if (l.id != id) continue;
+        if (l.texture) glDeleteTextures(1, &l.texture);
+        l.texture = tex;
+        l.tex_w = w; l.tex_h = h;
+        l.content_x = l.content_y = 0;
+        l.w = (float)w; l.h = (float)h;
+        l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
+        l.source_file.clear();
+        l.glyphs.clear(); l.text.clear();
+        return true;
+    }
+    Layer nc;
+    nc.id = id;
+    nc.texture = tex;
+    nc.tex_w = w; nc.tex_h = h;
+    nc.w = (float)w; nc.h = (float)h;
+    InvalidateLayerIndex();
+    layers_.push_back(std::move(nc));
+    return true;
+}
+
+bool Compositor::SetLayerAnchorCenter(const std::string &id) {
+    for (auto &l : layers_) {
+        if (l.id != id) continue;
+        l.ax = l.tex_w * 0.5f;
+        l.ay = l.tex_h * 0.5f;
+        return true;
+    }
+    return false;
+}
+
+void Compositor::DeleteLayerExact(const std::string &id) {
+    for (auto it = layers_.begin(); it != layers_.end(); ++it) {
+        if (it->id != id) continue;
+        if (it->texture) glDeleteTextures(1, &it->texture);
+        InvalidateLayerIndex();
+        layers_.erase(it);
+        ++revision_;
+        return;
+    }
+}
+
 #else // host stubs — no GL; keep layer math (rects / z / hit-test) functional
       // so `artc drive` can trace and click real UI without a GPU.
 
@@ -3139,6 +3197,49 @@ bool Compositor::InitGl() { return false; }
 // A non-zero fake handle keeps Layer::texture a valid "has pixels" flag for
 // HitLayer/DumpRects; no GL object is created on the host.
 constexpr uint32_t kHostTexture = 0xFFFFFFFFu;
+
+bool Compositor::LoadSolidImage(const std::string &id, int w, int h, uint32_t) {
+    if (w < 1 || h < 1) return false;
+    ++revision_;
+    for (auto &l : layers_) {
+        if (l.id != id) continue;
+        l.texture = kHostTexture;
+        l.tex_w = w; l.tex_h = h;
+        l.w = (float)w; l.h = (float)h;
+        l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
+        l.source_file.clear();
+        l.glyphs.clear(); l.text.clear();
+        return true;
+    }
+    Layer nc;
+    nc.id = id;
+    nc.texture = kHostTexture;
+    nc.tex_w = w; nc.tex_h = h;
+    nc.w = (float)w; nc.h = (float)h;
+    InvalidateLayerIndex();
+    layers_.push_back(std::move(nc));
+    return true;
+}
+
+bool Compositor::SetLayerAnchorCenter(const std::string &id) {
+    for (auto &l : layers_) {
+        if (l.id != id) continue;
+        l.ax = l.tex_w * 0.5f;
+        l.ay = l.tex_h * 0.5f;
+        return true;
+    }
+    return false;
+}
+
+void Compositor::DeleteLayerExact(const std::string &id) {
+    for (auto it = layers_.begin(); it != layers_.end(); ++it) {
+        if (it->id != id) continue;
+        InvalidateLayerIndex();
+        layers_.erase(it);
+        ++revision_;
+        return;
+    }
+}
 
 bool Compositor::SetPixels(const std::string& id, const uint8_t* rgba, int width, int height) {
     if(!rgba || width<=0 || height<=0) return false;

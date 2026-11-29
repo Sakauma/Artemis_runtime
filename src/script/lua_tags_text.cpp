@@ -51,9 +51,13 @@ bool LuaEngine::TagIndentRaw(lua_State *L) {
     lua_getfield(L, 2, "pair");
     const char *pair = lua_tostring(L, -1);
     lua_getfield(L, 2, "range");
-    const int range = lua_isnil(L, -1) ? -1 : static_cast<int>(lua_tointeger(L, -1));
+    // Missing range defaults to 0 in the original (0x1400d045c), and 0 means
+    // "do not indent" in the layout (boot.lua passes range="0" to disable).
+    const int range = lua_isnil(L, -1) ? 0 : static_cast<int>(lua_tointeger(L, -1));
     lua_getfield(L, 2, "nest");
-    const bool nest = lua_tointeger(L, -1) != 0;
+    // Presence and a value other than "0" counts as true (0x1400d07e7).
+    const char *nestv = lua_tostring(L, -1);
+    const bool nest = nestv != nullptr && std::string(nestv) != "0";
     if (compositor_)
         compositor_->SetIndentRules(pair ? pair : "", range, nest);
     lua_pop(L, 3);
@@ -187,9 +191,20 @@ bool LuaEngine::TagChgMsg(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
     auto it = m.find("id");
     // Temporary selections (icons, names, UI text) nest inside the active
-    // scenario message. /chgmsg must return to that caller's layer.
-    msg_layer_stack_.push_back(msg_layer_);
-    msg_layer_ = it == m.end() ? std::string() : it->second;
+    // scenario message. /chgmsg must return to that caller's layer. The
+    // original pushes unless `stack` is present and exactly "0"
+    // (0x1400d1b62–0x1400d1c30).
+    const auto stack = m.find("stack");
+    if (!(stack != m.end() && stack->second == "0"))
+        msg_layer_stack_.push_back(msg_layer_);
+    if (it == m.end()) {
+        // No id: the original selects a fresh anonymous layer named after a
+        // random number (0x1400d1c7a) so it can never collide. A counter is
+        // deterministic and serves the same purpose.
+        msg_layer_ = "msg_" + std::to_string(++anon_msg_layer_);
+    } else {
+        msg_layer_ = it->second;
+    }
     // Selecting the slot again starts a new message: drop the previous line's
     // "size" override so a shouted line does not resize the rest of the scene.
     if (!msg_layer_.empty() && font_size_transient_.count(msg_layer_)) {
@@ -215,8 +230,14 @@ bool LuaEngine::TagScetween(const std::string &tag, TagAttrs &m) {
 
 bool LuaEngine::TagChgMsgEnd(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
-    msg_layer_ = msg_layer_stack_.empty() ? std::string() : msg_layer_stack_.back();
-    if (!msg_layer_stack_.empty()) msg_layer_stack_.pop_back();
+    if (msg_layer_stack_.empty()) {
+        // The original only logs ("message layer stack is empty") and keeps
+        // the current layer; clearing it made the next print vanish.
+        Log(kLogDebug, "chgmsg: message layer stack is empty");
+        return true;
+    }
+    msg_layer_ = msg_layer_stack_.back();
+    msg_layer_stack_.pop_back();
     sysvals_["current_message_layer"] = msg_layer_;
     return true;
 }
@@ -301,7 +322,12 @@ bool LuaEngine::TagPrint(const std::string &tag, TagAttrs &m) {
 bool LuaEngine::TagRt(const std::string &tag, TagAttrs &m) {
     if (!compositor_ || msg_layer_.empty()) return false;
     auto& text = msg_text_[msg_layer_].text;
-    if (m["omitblankline"] != "1" || (!text.empty() && text.back() != '\n')) text += '\n';
+    // omitblankline: the original treats it as true unless the value is a
+    // single byte '0' (0x1400cc? — ENGINE-REVERSE §1.5.4, audit-text). When
+    // true and the line already ends in a break, the blank line is dropped.
+    const auto omit = m.find("omitblankline");
+    const bool omit_blank = omit != m.end() && omit->second != "0";
+    if (!(omit_blank && !text.empty() && text.back() == '\n')) text += '\n';
     return true;
 }
 

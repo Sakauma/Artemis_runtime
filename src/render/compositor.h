@@ -206,6 +206,14 @@ public:
     void SetWordparts(const std::string& parts);
     void SetIndentRules(const std::string& pair, int range, bool nest);
     bool LoadImage(const std::string &id, const std::string &file);
+    // [lyc width= height= color=] without a file: a solid-colour bitmap layer.
+    // `argb` is 0xAARRGGBB (the caller flattens 6-digit colours to FF alpha).
+    bool LoadSolidImage(const std::string &id, int w, int h, uint32_t argb);
+    // [lyc] anchors a fresh layer at the centre of its bitmap (the original
+    // calls SetAnchor(width*0.5, height*0.5) right after attaching the image).
+    bool SetLayerAnchorCenter(const std::string &id);
+    // Delete exactly this layer, not its subtree — [lyc]'s implicit lydel.
+    void DeleteLayerExact(const std::string &id);
     bool LoadShader(const std::string& id, const std::string& file);
     // [lyrename id=… to=…] — move a layer's state to a new id.
     bool RenameLayer(const std::string& id, const std::string& to);
@@ -364,6 +372,7 @@ public:
         float xscale = 100, yscale = 100;  // stored local scale, percent
         float rotate = 0;                  // stored local rotation, degrees
         float alpha = 255;                 // stored local opacity, 0-255
+        float anchorx = 0, anchory = 0;    // pivot inside the bitmap, pixels
     };
     LayerInfo GetLayerInfo(const std::string &id) const;
 

@@ -31,10 +31,37 @@ bool LuaEngine::TagAutoMode(const std::string &tag, TagAttrs &m) {
     return true;
 }
 
+// [exec command=… mode=…] — the engine's command switch. The handler
+// (HENPRI.exe 0x1400d5210) compares command's length+bytes against automode /
+// skip / backlog / fullscreen / hide / minimize / rclick and reads `mode`.
+// This title uses automode (9 sites), skip (25), fullscreen (3) and minimize
+// (1); only the first two are engine state, the rest are window commands.
 bool LuaEngine::TagExecAutoMode(const std::string &tag, TagAttrs &m) {
-    if (m["command"] != "automode") return false;
-    SetAutoMode(m.count("mode") ? m["mode"] != "0" : !auto_enabled_);
-    return true;
+    const auto cmd = m.find("command");
+    if (cmd == m.end()) return false;
+    if (cmd->second == "automode") {
+        SetAutoMode(m.count("mode") ? m["mode"] != "0" : !auto_enabled_);
+        return true;
+    }
+    if (cmd->second == "skip") {
+        // 0x1400d557d: mode's single byte is compared with '0'; a missing
+        // mode toggles the current state (0x1400d55b8 reads ctx+0x49).
+        const auto mode = m.find("mode");
+        const bool allow = mode == m.end()
+                               ? !skip_allowed_
+                               : !(mode->second.size() == 1 && mode->second[0] == '0');
+        skip_allowed_ = allow;
+        if (!allow) {
+            sysvals_["status.commandskip"] = "0";
+            sysvals_["status.controlskip"] = "0";
+        } else {
+            sysvals_["status.commandskip"] = "1";
+        }
+        return true;
+    }
+    // Window/system commands (fullscreen/hide/minimize/rclick/backlog) are
+    // host concerns; leave them to the host instead of pretending.
+    return false;
 }
 
 bool LuaEngine::TagAutoModeEvent(const std::string &tag, TagAttrs &m) {

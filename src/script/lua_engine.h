@@ -554,6 +554,7 @@ private:
     // message pipeline: chgmsg-selected layer + accumulated print text
     std::string msg_layer_;
     std::vector<std::string> msg_layer_stack_;
+    int anon_msg_layer_ = 0;   // [chgmsg] without id: deterministic layer names
     struct MessagePage {
         std::string text;
         std::vector<TextRuby> ruby;

@@ -255,6 +255,38 @@ int main() {
         Check(lua.DispatchTag("skip", {{"unread", "1"}}, false), "skip unread=1");
     }
 
+    // ---- exec command=skip: the framework's other skip switch ------------
+    // system/script.asb / mainloop.lua write exec{command="skip", mode=0/1}
+    // to start and stop engine skipping; a missing mode toggles (0x1400d55b8).
+    {
+        Check(lua.DispatchTag("exec", {{"command", "skip"}, {"mode", "0"}}, false),
+              "exec skip mode=0");
+        Check(lua.DoString("assert(e:var('s.status.commandskip') == '0', 'cs=' .. "
+                           "tostring(e:var('s.status.commandskip')))",
+                           "check-exec-skip-off"),
+              "exec skip mode=0 clears commandskip");
+        Check(lua.DispatchTag("exec", {{"command", "skip"}, {"mode", "1"}}, false),
+              "exec skip mode=1");
+        Check(lua.DoString("assert(e:var('s.status.commandskip') == '1', 'cs=' .. "
+                           "tostring(e:var('s.status.commandskip')))",
+                           "check-exec-skip-on"),
+              "exec skip mode=1 sets commandskip");
+        Check(lua.DispatchTag("exec", {{"command", "skip"}}, false),
+              "exec skip without mode toggles");
+        Check(lua.DoString("assert(e:var('s.status.commandskip') == '0', 'cs=' .. "
+                           "tostring(e:var('s.status.commandskip')))",
+                           "check-exec-skip-toggle"),
+              "exec skip without mode toggled the state off");
+        // Window commands stay with the host: the tag falls through to the
+        // Lua-global fallback (no function) and changes no skip state.
+        Check(lua.DispatchTag("exec", {{"command", "fullscreen"}}, false),
+              "exec fullscreen dispatches without a handler");
+        Check(lua.DoString("assert(e:var('s.status.commandskip') == '0', 'cs=' .. "
+                           "tostring(e:var('s.status.commandskip')))",
+                           "check-exec-fullscreen"),
+              "exec fullscreen does not touch the skip state");
+    }
+
     // ---- voice / /voice: seplay plus an (unused) replay record ------------
     {
         artc::AudioChannels sounds2(audio_out);
@@ -279,6 +311,70 @@ int main() {
                            "'s.result=' .. tostring(e:var('s.result')))",
                            "check-unison"),
               "unison answers an empty result without a network");
+    }
+
+    // ---- chgmsg: stack=0 does not push; /chgmsg on an empty stack is inert
+    // HENPRI.exe 0x1400d1b62: only a single-byte "0" suppresses the push;
+    // 0x1400d1ffd: an empty stack is a logged no-op, not a reset to "".
+    {
+        artc::Compositor comp;
+        artc::LuaEngine msg;
+        Check(msg.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for chgmsg");
+        Check(msg.DispatchTag("chgmsg", {{"id", "A"}}, false), "chgmsg A");
+        Check(msg.DispatchTag("chgmsg", {{"id", "B"}}, false), "chgmsg B");
+        Check(msg.DispatchTag("chgmsg", {{"id", "C"}, {"stack", "0"}}, false),
+              "chgmsg C stack=0");
+        Check(msg.DoString("assert(e:var('s.current_message_layer') == 'C', 'l=' .. "
+                           "tostring(e:var('s.current_message_layer')))",
+                           "check-layer-c"),
+              "stack=0 still selects the new layer");
+        Check(msg.DispatchTag("/chgmsg", {}, false), "/chgmsg");
+        Check(msg.DoString("assert(e:var('s.current_message_layer') == 'A', 'l=' .. "
+                           "tostring(e:var('s.current_message_layer')))",
+                           "check-layer-a"),
+              "/chgmsg popped B's frame, not C's (C never pushed)");
+        Check(msg.DispatchTag("/chgmsg", {}, false), "/chgmsg again");
+        Check(msg.DispatchTag("/chgmsg", {}, false), "/chgmsg on an empty stack");
+        Check(msg.DoString("assert(e:var('s.current_message_layer') == '', 'l=' .. "
+                           "tostring(e:var('s.current_message_layer')))",
+                           "check-layer-root"),
+              "the empty-stack /chgmsg kept the current layer");
+    }
+
+    // ---- lyc: colour-only layers, centre anchor, rebuild resets ----------
+    // ENGINE-REVERSE.md §1.5.3 (lyc): a missing image falls back to
+    // width+height+color, the new layer is anchored at its bitmap centre and
+    // a same-id layer is deleted first (lydel) so a rebuild starts clean.
+    {
+        artc::Compositor comp;
+        artc::LuaEngine ly;
+        Check(ly.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for lyc");
+        Check(ly.DispatchTag("lyc", {{"id", "bar"}, {"width", "640"},
+                                     {"height", "80"}, {"color", "00000000"}},
+                             false),
+              "lyc colour-only dispatches");
+        const auto info = comp.GetLayerInfo("bar");
+        Check(info.found, "lyc created the colour layer");
+        Check(info.width == 640 && info.height == 80, "lyc used width/height");
+        Check(info.anchorx == 320 && info.anchory == 40,
+              "lyc anchors at the bitmap centre");
+        Check(ly.DispatchTag("lyprop", {{"id", "bar"}, {"alpha", "0"}}, false),
+              "lyprop alpha on the colour layer");
+        Check(comp.GetLayerInfo("bar").alpha < 1.0f, "alpha was applied");
+        Check(ly.DispatchTag("lyc", {{"id", "bar"}, {"width", "10"},
+                                     {"height", "10"}, {"color", "ffffff"}},
+                             false),
+              "lyc rebuilds the same id");
+        const auto rebuilt = comp.GetLayerInfo("bar");
+        Check(rebuilt.width == 10 && rebuilt.height == 10, "rebuild resized");
+        Check(rebuilt.alpha > 254.0f, "rebuild reset the properties");
+        Check(rebuilt.anchorx == 5 && rebuilt.anchory == 5,
+              "rebuild re-centres the anchor");
+        // Incomplete colour layer: no image, no usable size -> no layer, and
+        // the script keeps running (the original only reports).
+        Check(ly.DispatchTag("lyc", {{"id", "bad"}, {"width", "0"}}, false),
+              "lyc without file or size does not crash");
+        Check(!comp.GetLayerInfo("bad").found, "lyc left no layer behind");
     }
 
     // ---- stubs that are stubs in the original too ------------------------
