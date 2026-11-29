@@ -101,8 +101,19 @@ bool LuaEngine::TagMouse(const std::string &tag, TagAttrs &m) {
     const auto left = m.find("left");
     const auto top = m.find("top");
     if (left != m.end() && top != m.end())
-        SetMousePoint(static_cast<float>(std::atof(left->second.c_str())),
-                      static_cast<float>(std::atof(top->second.c_str())));
+        SetMousePoint(static_cast<float>(std::atoi(left->second.c_str())),
+                      static_cast<float>(std::atoi(top->second.c_str())));
+    const auto autohide = m.find("autohide");
+    if (autohide != m.end()) {
+        mouse_autohide_ms_ = std::max(0, std::atoi(autohide->second.c_str()));
+        if (mouse_autohide_ms_ > 0) {
+            mouse_last_active_ms_ = NowMs();
+        } else {
+            // autohide=0 forces the cursor back on screen (0x1400ca000).
+            mouse_cursor_autohidden_ = false;
+            if (cursor_handler_) cursor_handler_(false);
+        }
+    }
     return true;
 }
 

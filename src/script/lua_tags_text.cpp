@@ -167,25 +167,58 @@ bool LuaEngine::TagFontClose(const std::string &tag, TagAttrs &m) {
     return true;
 }
 
+// [glyph] — configure the glyph attached to the current message layer
+// (0x1400d31e0): `layer` names it, `left`/`top` position it immediately,
+// `rplayer`/`rpleft`/`rptop` describe the replacement shown on an `rp`
+// (page-clear) and `homing` makes the layer follow the text pen. Every
+// attribute is optional: a missing `layer` keeps the recorded name, a missing
+// `rplayer` clears the active flag, a missing `homing` keeps the last value.
 bool LuaEngine::TagGlyph(const std::string &tag, TagAttrs &m) {
-    if (!compositor_) return false;
-    glyph_config_ = {m.begin(), m.end()};
-    // The glyph follows the message layer selected when it is configured
-    // (the framework chgmsg's to the scenario layer before [glyph]).
-    glyph_message_layer_ = msg_layer_;
-    HomeGlyph();
+    if (!compositor_ || msg_layer_.empty()) return false;
+    GlyphState &g = glyphs_[msg_layer_];
+    const auto layer = m.find("layer");
+    if (layer == m.end()) {
+        g.has_layer = false;
+    } else if (!layer->second.empty()) {
+        g.has_layer = true;
+        g.layer = layer->second;
+    }
+    const auto rplayer = m.find("rplayer");
+    if (rplayer == m.end()) {
+        g.active = g.has_layer;
+    } else if (!rplayer->second.empty()) {
+        g.active = true;
+        g.rplayer = rplayer->second;
+    }
+    bool moved = false;
+    const auto left = m.find("left");
+    if (left != m.end()) { g.left = std::atoi(left->second.c_str()); g.has_left = true; moved = true; }
+    const auto top = m.find("top");
+    if (top != m.end()) { g.top = std::atoi(top->second.c_str()); g.has_top = true; moved = true; }
+    const auto homing = m.find("homing");
+    if (homing != m.end())
+        g.homing = !(homing->second.size() == 1 && homing->second[0] == '0');
+    if (g.has_layer && moved && !g.homing)
+        compositor_->SetProps(g.layer, {{"left", std::to_string(g.left)},
+                                        {"top", std::to_string(g.top)}});
+    SyncGlyph(msg_layer_);
     return true;
 }
 
-// [glyph homing=1] — park the click-wait glyph layer at the end-of-text pen
-// of its message layer. homing=0 (or no layer) keeps the scripted position.
-void LuaEngine::HomeGlyph() {
-    if (!compositor_ || glyph_message_layer_.empty()) return;
-    const auto layer = glyph_config_.find("layer");
-    if (layer == glyph_config_.end() || layer->second.empty()) return;
-    const auto homing = glyph_config_.find("homing");
-    if (homing == glyph_config_.end() || homing->second == "0") return;
-    compositor_->HomeLayerToTextPen(glyph_message_layer_, layer->second);
+// Apply the current message layer's glyph record: homing parks the layer at
+// the text pen (the original attaches it to the text layer so it advances with
+// the pen); otherwise the scripted left/top were already written.
+void LuaEngine::SyncGlyph(const std::string &text_id) {
+    if (!compositor_ || text_id.empty()) return;
+    const auto it = glyphs_.find(text_id);
+    if (it == glyphs_.end() || !it->second.has_layer || it->second.layer.empty()) return;
+    const GlyphState &g = it->second;
+    if (g.homing) {
+        compositor_->HomeLayerToTextPen(text_id, g.layer);
+    } else if (g.has_left || g.has_top) {
+        compositor_->SetProps(g.layer, {{"left", std::to_string(g.left)},
+                                        {"top", std::to_string(g.top)}});
+    }
 }
 
 bool LuaEngine::TagChgMsg(const std::string &tag, TagAttrs &m) {
@@ -247,7 +280,20 @@ bool LuaEngine::TagRp(const std::string &tag, TagAttrs &m) {
     if (!compositor_ || msg_layer_.empty()) return false;
     msg_text_.erase(msg_layer_);
     compositor_->SetText(msg_layer_, "", 40, 0xffffff);
-    if (msg_layer_ == glyph_message_layer_) HomeGlyph();
+    // An `rp` print item repositions the replacement layer (0x1400b6b3b).
+    if (const auto it = glyphs_.find(msg_layer_); it != glyphs_.end() &&
+        !it->second.rplayer.empty()) {
+        const auto rl = m.find("rpleft");
+        const auto rt = m.find("rptop");
+        if (rl != m.end()) it->second.left = std::atoi(rl->second.c_str());
+        if (rt != m.end()) it->second.top = std::atoi(rt->second.c_str());
+        compositor_->SetProps(it->second.rplayer,
+                              {{"left", std::to_string(it->second.left)},
+                               {"top", std::to_string(it->second.top)}});
+    }
+    // A homing glyph follows the pen, so a cleared page returns it to the
+    // pen origin (the compositor resets the pen with the empty text).
+    SyncGlyph(msg_layer_);
     return true;
 }
 
@@ -371,7 +417,9 @@ bool LuaEngine::TagPrint(const std::string &tag, TagAttrs &m) {
             }
         }
     }
-    if (msg_layer_ == glyph_message_layer_) HomeGlyph();
+    // The glyph follows the pen after every print (0x1400b6e71 attaches it
+    // to the text layer; we re-home when the text grew).
+    SyncGlyph(msg_layer_);
     return true;
 }
 

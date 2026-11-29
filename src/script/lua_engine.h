@@ -93,6 +93,10 @@ public:
     void PushKeyDown(int key);          // press (sets down + down edge)
     void PushKeyUp(int key);            // release (clears down, sets up edge)
     void SetMousePoint(float x, float y);
+    // [mouse autohide=ms] — hide the cursor after the pointer has been idle
+    // for `ms` milliseconds; 0 forces it back (0x1400c9f62 + the main loop
+    // check at 0x1400c06f9).
+    void UpdateMouseAutohide();
     void SetTouchCount(int count);
     // Run the frame-bound Lua work: the registered onEnterFrame handler
     // (framework "vsync"). Call once per presented frame, then EndFrame.
@@ -571,6 +575,9 @@ private:
     };
     std::map<std::string, SliderState> sliders_;
     std::string slider_drag_;   // slider id being dragged
+    int mouse_autohide_ms_ = 0;      // 0 = off
+    double mouse_last_active_ms_ = 0;
+    bool mouse_cursor_autohidden_ = false;
     std::string avoid_file_;
     int avoid_windowbutton_ = 0;   // 0=swallow, 1=pass, 2=close avoid then pass
     bool avoid_on_ = false;
@@ -639,9 +646,20 @@ private:
     std::map<std::string, std::string> font_main_;   // widest visible area
     std::map<std::string, std::string> font_name_;   // small visible area
     std::map<std::string, std::string> font_defaults_; // [fontdefault]
-    std::map<std::string, std::string> glyph_config_;  // [glyph] click-wait icon
-    std::string glyph_message_layer_;  // message layer selected at [glyph] time
-    void HomeGlyph();                  // [glyph homing=1] follow the text pen
+    // [glyph] — one record per message layer (the original keys a map by the
+    // current message-layer id, 0x1400d3281): the layer to park/follow, its
+    // scripted left/top, an optional "rp" replacement layer and homing.
+    struct GlyphState {
+        std::string layer, rplayer;
+        int left = 0, top = 0;
+        bool has_left = false, has_top = false;
+        bool has_layer = false;
+        bool active = false;
+        bool homing = false;
+    };
+    std::map<std::string, GlyphState> glyphs_;
+    // Re-home the message layer's glyph (homing) or apply its left/top.
+    void SyncGlyph(const std::string &text_id);
     bool link_active_ = false, link_enabled_ = true;   // [link]/[linkdisable]
     std::string link_file_, link_label_;
     std::chrono::steady_clock::time_point wait_until_;

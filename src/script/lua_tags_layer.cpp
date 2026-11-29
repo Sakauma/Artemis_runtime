@@ -38,16 +38,11 @@ bool LuaEngine::TagLyShader(const std::string &tag, TagAttrs &m) {
 
 bool LuaEngine::TagLyEvent(const std::string &tag, TagAttrs &m) {
     if (!compositor_ || !m.count("id")) return false;
-    // The framework emits multiple same-id lyevent tags per layer (click,
-    // rollover, rollout; drag, dragout) — registrations are keyed by event
-    // type, so siblings no longer overwrite each other and only a repeat of
-    // the SAME type is ignored (mirrors l_lyevent). Dropping distinct types
-    // lost the save/load screen's dragout handler: a thumbnail drag then
-    // never re-enabled the buttons it disabled at drag start.
-    const std::string ty = m.count("type") && !m["type"].empty() ? m["type"] : "click";
-    if (ty != "click" && lyevents_.count(m["id"]) &&
-        lyevents_.at(m["id"]).count(ty))
-        return true;
+    // Every registration takes effect: the original re-applies the event on
+    // each tag (0x1400d973d / 0x1400d968b), and the framework relies on it for
+    // btnstat-style repeats — a later mode=enable/disable for the same
+    // (id, type) must replace the previous state. StoreLyevent keeps the
+    // handler while letting the newest mode tag gate it.
     StoreLyevent(m["id"], {m.begin(), m.end()});
     return true;
 }

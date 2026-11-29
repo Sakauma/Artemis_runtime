@@ -448,6 +448,26 @@ int main() {
         Check(!out.last_loop, "SE defaults to one-shot");
     }
 
+    // ---- mouse autohide: idle timeout hides, activity shows ------------
+    {
+        artc::LuaEngine mo;
+        Check(mo.Init(&packs, ini, "windows", 1280, 720), "lua init for mouse");
+        std::vector<bool> hid;
+        mo.SetCursorHandler([&hid](bool h) { hid.push_back(h); });
+        Check(mo.DispatchTag("mouse", {{"autohide", "60"}}, false), "mouse autohide=60");
+        mo.RunEnterFrame();
+        Check(hid.empty(), "the cursor stays visible before the timeout");
+        std::this_thread::sleep_for(std::chrono::milliseconds(90));
+        mo.RunEnterFrame();
+        Check(hid.size() == 1 && hid[0], "the cursor hides after the idle timeout");
+        mo.SetMousePoint(10, 10);
+        Check(hid.size() == 2 && !hid[1], "pointer activity brings the cursor back");
+        Check(mo.DispatchTag("mouse", {{"hide", "1"}}, false), "mouse hide");
+        Check(hid.size() == 3 && hid[2], "hide=1 hides the cursor");
+        Check(mo.DispatchTag("mouse", {{"autohide", "0"}}, false), "mouse autohide=0");
+        Check(hid.size() == 4 && !hid[3], "autohide=0 forces the cursor back");
+    }
+
     // ---- play tags carry pan (splay/sxfade/seplay) ----------------------
     {
         SilentAudio out;

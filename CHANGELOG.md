@@ -175,6 +175,20 @@ All notable changes to this project are recorded here. The format follows
   `s.status.commandskip=1` (it used to stay 0), and a real transition fires the
   registered `[setoncommandskipin/out]` events — the framework's UI listens for
   them. `[exec command=skip]` goes through the same state helper.
+- The events audit's visible differences:
+  - every `[lyevent]` registration applies again — a later `mode=enable/disable`
+    for the same (id, type) gates the handler instead of being dropped as a
+    duplicate (disabled save slots no longer light up, the dragout re-enable
+    works);
+  - `[mouse autohide=ms]` hides the cursor after that much pointer idle time
+    and brings it back on activity; `autohide=0` forces it visible; the warp
+    values are atoi like the original;
+  - `[glyph]` honours `left`/`top` and, with `homing=1`, the layer follows the
+    text pen (re-homed after every print and after an `rp` page clear, which
+    returns it to the pen origin); `rplayer`/`rpleft`/`rptop` position the
+    replacement layer.
+  `[lyedit]`/`[link]`/`[lydrag]` remain documented differences (placeholder /
+  zero uses in this title).
 - The engine's real tag table has **149 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser. The

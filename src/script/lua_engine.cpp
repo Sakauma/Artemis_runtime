@@ -734,7 +734,24 @@ void LuaEngine::ResumeAudio() { if (audio_) audio_->ResumeAll(); }
 void LuaEngine::PushKeyDown(int key) { input_.Press(key); }
 void LuaEngine::PushKeyUp(int key) { input_.Release(key); }
 
-void LuaEngine::SetMousePoint(float x, float y) { mouse_x_ = x; mouse_y_ = y; HoverMove(x, y); }
+void LuaEngine::SetMousePoint(float x, float y) {
+    mouse_x_ = x; mouse_y_ = y;
+    // Pointer activity cancels an autohide and restarts its idle timer.
+    mouse_last_active_ms_ = NowMs();
+    if (mouse_cursor_autohidden_) {
+        mouse_cursor_autohidden_ = false;
+        if (cursor_handler_) cursor_handler_(false);
+    }
+    HoverMove(x, y);
+}
+
+void LuaEngine::UpdateMouseAutohide() {
+    if (mouse_autohide_ms_ <= 0 || mouse_cursor_autohidden_) return;
+    if (mouse_last_active_ms_ <= 0) return;
+    if (NowMs() - mouse_last_active_ms_ < mouse_autohide_ms_) return;
+    mouse_cursor_autohidden_ = true;
+    if (cursor_handler_) cursor_handler_(true);
+}
 void LuaEngine::SetTouchCount(int count) { touch_count_ = count; }
 
 void LuaEngine::EndFrame() {
@@ -763,6 +780,7 @@ bool LuaEngine::RunEnterFrame() {
         }
     }
     if (sounds_) sounds_->Update(NowMs());
+    UpdateMouseAutohide();
     UpdateVideos();
     UpdateEmotes();
     PollSoundFinish();
@@ -1519,17 +1537,8 @@ int LuaEngine::l_lyevent(lua_State *L) {
         }
         lua_pop(L, 1);
     }
-    // The framework emits multiple same-id lyevent tags per layer (click,
-    // rollover, rollout; dragin, drag, dragout) — key them by event type so
-    // the slider's drag chain (dragin/dragX/dragout) and button click all
-    // survive. Non-click tags only register if no entry exists yet for that type.
-    std::string ty;
-    for (const auto &kv : attrs)
-        if (kv.first == "type") ty = kv.second;
-    if (ty.empty()) ty = "click";
-    if (ty != "click" && self->lyevents_.count(id) &&
-        self->lyevents_.at(id).count(ty))
-        return 0;
+    // Every registration takes effect (the original re-applies on each tag);
+    // StoreLyevent keeps the handler and lets the newest mode tag gate it.
     self->StoreLyevent(id, attrs);
     return 0;
 }
@@ -1651,6 +1660,11 @@ void LuaEngine::DispatchFrameInput() {
 }
 
 void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
+    mouse_last_active_ms_ = NowMs();
+    if (mouse_cursor_autohidden_) {
+        mouse_cursor_autohidden_ = false;
+        if (cursor_handler_) cursor_handler_(false);
+    }
     // [slider] widgets consume clicks on their track: the original updates them
     // from the input manager before ordinary layer click dispatch.
     {

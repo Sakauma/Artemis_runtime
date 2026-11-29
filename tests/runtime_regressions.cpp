@@ -727,6 +727,23 @@ int main(int argc, char** argv) {
         "fixed glyph"), "homing=0 keeps the scripted glyph position");
     Check(!compositor.GetLayerInfo("1.91").found,
           "homing=0 never materializes or moves the glyph layer");
+    // [glyph left/top] positions the layer immediately (0x1400d3491); with
+    // homing=1 the layer is first placed there and then follows the text pen.
+    Check(events.DoString("e:tag{'chgmsg', id='dialogue'}; "
+        "e:tag{'lyc', id='1.92', color='ff0000', width='4', height='4'}; "
+        "e:tag{'lyprop', id='1.92', left='0', top='0'}; "
+        "e:tag{'glyph', layer='1.92', homing='0', left='30', top='40'}; "
+        "e:tag{'/chgmsg'}", "glyph position"), "glyph left/top is applied");
+    const auto glyph_pos = compositor.GetLayerInfo("1.92");
+    Check(glyph_pos.found && glyph_pos.left == 30 && glyph_pos.top == 40,
+          "glyph left/top moves the layer");
+    Check(events.DoString("e:tag{'chgmsg', id='dialogue'}; "
+        "e:tag{'glyph', layer='1.92', homing='1', left='5', top='6'}; "
+        "e:tag{'print', data='AA'}; e:tag{'/chgmsg'}", "glyph homing"),
+        "homing after left/top is accepted");
+    const auto homed = compositor.GetLayerInfo("1.92");
+    Check(homed.found && (homed.left != 5 || homed.top != 6),
+          "homing moves the placed glyph to the text pen");
     Check(events.DoString("calls=0; function button(e,p) calls=calls+1 end; "
                           "e:setEventFilter(function(e,kind,p) return 1 end); "
                           "e:tag{'lyevent',id='500.1',type='click',handler='calllua',['function']='button'}",
@@ -774,6 +791,27 @@ int main(int argc, char** argv) {
           "mode tags never replaced the sibling handler registration");
     // A layer carrying ONLY mode tags has no handler: the click falls through
     // to the plain advance path instead of firing a phantom event.
+    // Non-click events re-register too: a later mode tag must gate the
+    // rollover registered for the same (id, type), not be dropped as a
+    // duplicate. The old guard ignored it, so a disabled slot still lit up.
+    add_hit_layer("500.5", "750");
+    Check(events.DoString(R"(
+        ovcalls=0
+        function on_over(e,p) ovcalls=ovcalls+1 end
+        e:tag{'lyevent', id='500.5', type='rollover', handler='calllua',
+              ['function']='on_over'}
+        e:tag{'lyevent', id='500.5', type='rollover', mode='disable'}
+    )", "rollover disable setup"), "rollover disabled by a repeat registration");
+    events.SetMousePoint(10, 900);
+    events.SetMousePoint(800, 50);
+    Check(events.DoString("assert(ovcalls==0)", "rollover gated"),
+          "a later rollover mode=disable gates the handler");
+    Check(events.DoString("e:tag{'lyevent', id='500.5', type='rollover', mode='enable'}",
+                          "rollover enable"), "rollover re-enabled");
+    events.SetMousePoint(10, 900);
+    events.SetMousePoint(800, 50);
+    Check(events.DoString("assert(ovcalls==1, 'n=' .. ovcalls)", "rollover fires"),
+          "re-enabling the same rollover restores it");
     Check(events.DoString("e:tag{'lyevent', id='500.2', type='click', mode='enable'}",
                           "mode-only layer"), "mode-only registration");
     events.SetWaiting(true);
