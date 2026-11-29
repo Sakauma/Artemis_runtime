@@ -189,6 +189,17 @@ All notable changes to this project are recorded here. The format follows
     replacement layer.
   `[lyedit]`/`[link]`/`[lydrag]` remain documented differences (placeholder /
   zero uses in this title).
+- The scripting audit's fixes:
+  - a tween's completion event carries the whole tag table (adv_mw's
+    glyph_anime lost c/max/max2/name/time2, so its self-chained animation
+    stopped);
+  - `[var system=get_message_layer_width]` answers from the message layer's
+    rendered width; `fullscreen`/`minimize` ask the host for the real state;
+    an unknown `system=` command no longer writes the command name;
+  - `[keyconfig]` without `role` reports an error and is a no-op;
+  - control skip is restored: `[keyconfig role=14]` keys are polled and
+    holding one publishes `s.status.controlskip` and fires
+    `setoncontrolskipin/out` through the framework's event filter (Ctrl-skip).
 - The engine's real tag table has **149 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser. The
