@@ -452,6 +452,10 @@ private:
     bool TagScetween(const std::string &tag, TagAttrs &m);
     bool TagChgMsgEnd(const std::string &tag, TagAttrs &m);
     bool TagRp(const std::string &tag, TagAttrs &m);
+    // [backloglayer] 0x1400d21b0 — engine-side backlog model configuration and
+    // queries; [writebacklog] 0x1400d30a0 shares the `write` field.
+    bool TagBacklogLayer(const std::string &tag, TagAttrs &m);
+    bool TagWriteBacklog(const std::string &tag, TagAttrs &m);
     bool TagRuby(const std::string &tag, TagAttrs &m);
     bool TagRubyEnd(const std::string &tag, TagAttrs &m);
     bool TagPrint(const std::string &tag, TagAttrs &m);
@@ -722,6 +726,29 @@ private:
         std::string ruby_text;
     };
     std::map<std::string, MessagePage> msg_text_;
+    // One engine backlog page. The original appends one page per message-page
+    // boundary from [rp] (0x1400ccd40 → 0x14011e3c0), gated by `write` and
+    // carrying the slot's font attributes when `includefont` is on.
+    struct BacklogPage {
+        std::string text;
+        std::string annotation;
+        std::string layer;
+        float offset = 0;
+        std::map<std::string, std::string> font;   // when includefont=1
+    };
+    // [backloglayer] model state (original: ctx+0xc0, created with the
+    // context).
+    std::vector<BacklogPage> backlog_pages_;
+    std::string backlog_layer_id_ = "backlog";   // ctx+0x37d0
+    bool backlog_write_ = true;                  // ctx+0x37f0
+    bool backlog_include_font_ = true;           // ctx+0x37f1
+    bool backlog_bound_ = false;
+    int backlog_displayed_min_ = -1;             // ctx+0xc0 +0x3a4
+    int backlog_displayed_max_ = -1;             // +0x3a8
+    int backlog_scroll_max_ = 0;                 // +0x3ac (truncated float)
+    float backlog_margin_[3] = {0, 0, 0};        // +0x398/+0x39c/+0x3a0
+    void AppendBacklogPage();                    // rp page boundary
+    static bool BacklogFlag(const std::string &value);  // != single "0"
     // `font` tag state: face load-once + per-layer text-area rects.
     // Official semantics: a `font` tag restyles the layer selected by the
     // LAST chgmsg (font_of_), so each message slot keeps its own rect.
@@ -843,6 +870,28 @@ public:
         window_state_handler_ = std::move(cb);
     }
     bool AvoidActive() const { return avoid_on_; }
+    // [backloglayer] engine model view for hosts/tests: page count, the
+    // displayed-page window and the scroll limit the engine viewer would own.
+    size_t BacklogPageCount() const { return backlog_pages_.size(); }
+    bool BacklogBound() const { return backlog_bound_; }
+    std::string BacklogPageText(size_t i) const {
+        return i < backlog_pages_.size() ? backlog_pages_[i].text : std::string();
+    }
+    std::string BacklogPageAnnotation(size_t i) const {
+        return i < backlog_pages_.size() ? backlog_pages_[i].annotation : std::string();
+    }
+    const std::map<std::string, std::string> *BacklogPageFont(size_t i) const {
+        return i < backlog_pages_.size() ? &backlog_pages_[i].font : nullptr;
+    }
+    float BacklogMargin(int slot) const {
+        return slot >= 0 && slot < 3 ? backlog_margin_[slot] : 0.0f;
+    }
+    const std::string &BacklogLayerId() const { return backlog_layer_id_; }
+    void SetBacklogViewState(int displayed_min, int displayed_max, int scroll_max) {
+        backlog_displayed_min_ = displayed_min;
+        backlog_displayed_max_ = displayed_max;
+        backlog_scroll_max_ = scroll_max;
+    }
     // Window-button events (close=0, maximize/restore=1, minimize=2): fires the
     // [setonwindowbutton button=N] handler, applies the [avoid] windowbutton
     // policy and publishes s.status.windowbutton. Returns true when a handler

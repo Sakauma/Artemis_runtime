@@ -571,6 +571,106 @@ int main() {
         fs::remove_all(root);
     }
 
+    // ---- backloglayer: engine paged backlog model -----------------------
+    // [rp] finalizes the message page into ctx+0xc0 (0x1400ccd40 →
+    // 0x14011e3c0); [backloglayer] configures/queries it; writebacklog mode
+    // and backloglayer write/includefont share ctx+0x37f0/+0x37f1.
+    {
+        artc::Compositor comp;
+        comp.Init(1280, 720);
+        artc::LuaEngine bl;
+        Check(bl.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for backlog");
+        Check(bl.DoString("e:tag{'fontdefault', face='f.ttf', size='20'};"
+                          "e:tag{'chgmsg', id='msg'}; e:tag{'print', data='HELLO'};"
+                          "e:tag{'rp'}", "backlog-first-page"), "record a page at rp");
+        Check(bl.BacklogPageCount() == 1, "rp records one backlog page");
+        Check(bl.BacklogPageText(0) == "HELLO", "the page keeps the printed text");
+        Check(bl.BacklogPageFont(0) && !bl.BacklogPageFont(0)->empty(),
+              "includefont defaults on and copies the slot font attrs");
+        Check(bl.BacklogLayerId() == "backlog", "the default backlog layer is 'backlog'");
+        Check(bl.DispatchTag("backloglayer", {{"get_page_size", "1"}}, false),
+              "query the page size");
+        Check(bl.DoString("assert(e:var('get_page_size') == '1', 'v=' .. "
+                          "tostring(e:var('get_page_size')))", "backlog-size"),
+              "get_page_size publishes the page count");
+        Check(bl.DispatchTag("backloglayer", {{"get_displayed_page_min", "1"},
+                                              {"get_displayed_page_max", "1"},
+                                              {"get_scroll_max", "1"}}, false),
+              "query the view state");
+        Check(bl.DoString("assert(e:var('get_displayed_page_min') == '-1' and "
+                          "e:var('get_displayed_page_max') == '-1' and "
+                          "e:var('get_scroll_max') == '0')", "backlog-view-default"),
+              "an unbound model reports the original -1/-1/0 view state");
+        Check(bl.DispatchTag("backloglayer", {{"page", "0"},
+                                              {"get_page_annotation", "1"},
+                                              {"get_page_offset", "1"}}, false),
+              "page sub-commands");
+        Check(bl.DoString("assert(e:var('get_page_annotation') == '' and "
+                          "e:var('get_page_offset') == '0')", "backlog-page-fields"),
+              "a fresh page has an empty annotation and a zero offset");
+        Check(bl.DispatchTag("backloglayer", {{"page", "99"}, {"get_page_annotation", "1"},
+                                              {"get_page_offset", "1"}}, false),
+              "an out-of-range page is a no-op");
+        Check(bl.DispatchTag("backloglayer", {{"set_margin_top", "12.5"},
+                                              {"set_margin_middle", "3.25"},
+                                              {"set_margin_bottom", "-1"}}, false),
+              "set the three margins");
+        Check(bl.BacklogMargin(0) == 12.5f && bl.BacklogMargin(1) == 3.25f &&
+              bl.BacklogMargin(2) == -1.0f, "margins are float (strtod) values");
+        Check(bl.DispatchTag("backloglayer", {{"id", "blog"}}, false), "set the layer id");
+        Check(bl.BacklogLayerId() == "blog", "id selects the bound backlog layer");
+        // write=0 (or writebacklog mode=0) stops page recording.
+        Check(bl.DispatchTag("writebacklog", {{"mode", "0"}}, false), "disable writes");
+        size_t before = bl.BacklogPageCount();
+        Check(bl.DoString("e:tag{'chgmsg', id='msg'}; e:tag{'print', data='NO'};"
+                          "e:tag{'rp'}", "backlog-no-write"), "print while writes are off");
+        Check(bl.BacklogPageCount() == before, "write=0 does not record pages");
+        Check(bl.DispatchTag("writebacklog", {{"mode", "1"}}, false), "re-enable writes");
+        Check(bl.DoString("e:tag{'chgmsg', id='msg'}; e:tag{'print', data='YES'};"
+                          "e:tag{'rp'}", "backlog-write"), "print while writes are on");
+        Check(bl.BacklogPageCount() == before + 1, "write=1 records the page");
+        // includefont=0 stops carrying the font map.
+        Check(bl.DispatchTag("backloglayer", {{"includefont", "0"}}, false),
+              "disable font capture");
+        Check(bl.DoString("e:tag{'chgmsg', id='msg'}; e:tag{'print', data='NF'};"
+                          "e:tag{'rp'}", "backlog-no-font"), "print without font capture");
+        Check(bl.BacklogPageFont(bl.BacklogPageCount() - 1) &&
+              bl.BacklogPageFont(bl.BacklogPageCount() - 1)->empty(),
+              "includefont=0 leaves the page font map empty");
+        // bind resets the view window; a host/viewer can publish a state that
+        // the queries then return.
+        Check(bl.DispatchTag("backloglayer", {{"bind", "1"}}, false), "bind the model");
+        Check(bl.BacklogBound(), "the model reports bound");
+        Check(bl.DispatchTag("backloglayer", {{"get_displayed_page_min", "1"},
+                                              {"get_scroll_max", "1"}}, false),
+              "query after bind");
+        Check(bl.DoString("assert(e:var('get_displayed_page_min') == '-1' and "
+                          "e:var('get_scroll_max') == '0')", "backlog-bind-reset"),
+              "bind resets the displayed window to -1 and scroll to 0");
+        bl.SetBacklogViewState(0, 4, 240);
+        Check(bl.DispatchTag("backloglayer", {{"get_displayed_page_min", "1"},
+                                              {"get_displayed_page_max", "1"},
+                                              {"get_scroll_max", "1"}}, false),
+              "query the viewer state");
+        Check(bl.DoString("assert(e:var('get_displayed_page_min') == '0' and "
+                          "e:var('get_displayed_page_max') == '4' and "
+                          "e:var('get_scroll_max') == '240')", "backlog-viewer"),
+              "the viewer state is published by the queries");
+        // clear only runs while no page is displayed (displayed min == -1).
+        Check(bl.DispatchTag("backloglayer", {{"bind", "1"}, {"clear", "1"}}, false),
+              "bind then clear");
+        Check(bl.BacklogPageCount() == 0, "clear drops the pages while nothing is displayed");
+        Check(bl.DoString("e:tag{'chgmsg', id='msg'}; e:tag{'print', data='KEEP'};"
+                          "e:tag{'rp'}", "backlog-keep"), "record another page");
+        bl.SetBacklogViewState(0, 0, 0);
+        Check(bl.DispatchTag("backloglayer", {{"clear", "1"}}, false),
+              "clear with a displayed page");
+        Check(bl.BacklogPageCount() == 1,
+              "clear is ignored while the viewer displays a page");
+        Check(bl.DispatchTag("backloglayer", {{"bind", "0"}}, false), "unbind the model");
+        Check(!bl.BacklogBound(), "the model reports unbound");
+    }
+
     // ---- generic seton events the engine has no built-in trigger for -----
     // backlogin/out and dirchg are raised through NotifySetonEvent; the
     // registration + filter + dispatch path is the same as every other event.

@@ -154,7 +154,8 @@ LuaEngine::TagTable() {
         // dispatching them as unknown.
         {"scein", &LuaEngine::TagNoOp},          {"sceout", &LuaEngine::TagNoOp},
         {"backlog", &LuaEngine::TagNoOp},         {"alreadyread", &LuaEngine::TagNoOp},
-        {"writebacklog", &LuaEngine::TagNoOp},   {"rclick", &LuaEngine::TagNoOp},
+        {"backloglayer", &LuaEngine::TagBacklogLayer},
+        {"writebacklog", &LuaEngine::TagWriteBacklog}, {"rclick", &LuaEngine::TagNoOp},
         {"sysshow", &LuaEngine::TagNoOp},         {"syshide", &LuaEngine::TagNoOp},
         {"loadmask", &LuaEngine::TagNoOp},        {"alldelete", &LuaEngine::TagNoOp},
         {"repeatedly", &LuaEngine::TagNoOp},      {"autoskip_disable", &LuaEngine::TagNoOp},
