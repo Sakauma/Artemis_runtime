@@ -656,6 +656,14 @@ private:
     // (backlog/commandskip/controlskip/dirchg/hide/windowbutton ...).
     std::map<std::string, std::vector<std::pair<std::string, std::string>>> named_events_;
     bool hidden_ = false;   // [hide] state (fires onhidein/onhideout)
+    // Original state 5: the hide mode waits for input command 4 (0x1400b58b0)
+    // and only then restores the mode and fires setonhideout (0x1400c6391).
+    // The port keeps the hidden-layer list so a host "hide key" event can
+    // perform the same transition through NotifyHideToggle().
+    bool hide_waiting_ = false;
+    bool hide_allowed_ = true;   // ctx+0x37b8 ([hide allow])
+
+    std::vector<std::string> hide_window_layers_;
     // KrKr2-Next: [wait se=N] — released when voice N stops (or by input).
     bool se_wait_ = false;
     std::string wait_se_key_;
@@ -929,6 +937,11 @@ public:
         window_state_handler_ = std::move(cb);
     }
     bool AvoidActive() const { return avoid_on_; }
+    bool Hidden() const { return hidden_; }
+    // The original state-5 input command 4 (hide/menu key): restores the hidden
+    // layers, leaves the hide mode and fires setonhideout. Returns false when
+    // nothing was hidden.
+    bool NotifyHideToggle();
     // [backloglayer] engine model view for hosts/tests: page count, the
     // displayed-page window and the scroll limit the engine viewer would own.
     size_t BacklogPageCount() const { return backlog_pages_.size(); }

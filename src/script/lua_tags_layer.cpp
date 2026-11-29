@@ -474,8 +474,14 @@ bool LuaEngine::TagLyDrag(const std::string &tag, TagAttrs &m) {
 
 bool LuaEngine::TagHide(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
+    // `allow` is the permission byte (ctx+0x37b8, single "0" = false); it
+    // gates the system-command path, not this tag. The `hide` tag itself sets
+    // the pending flag, so the next main-loop pass enters state 5 regardless
+    // (0x1400c107c-0x1400c10c6).
     const bool allow = !m.count("allow") || m["allow"] != "0";
-    // window= is a comma-separated layer list hidden while allow=1.
+    hide_allowed_ = allow;
+    // window= is the comma-separated list hidden while the hide mode is on.
+    hide_window_layers_.clear();
     if (m.count("window")) {
         const std::string &list = m.at("window");
         auto trim = [](std::string v) {
@@ -488,25 +494,36 @@ bool LuaEngine::TagHide(const std::string &tag, TagAttrs &m) {
         while (s <= list.size()) {
             size_t e = list.find(',', s);
             std::string id = trim(list.substr(s, e == std::string::npos ? std::string::npos : e - s));
-            if (!id.empty())
-                compositor_->SetProps(id, {{"visible", allow ? "0" : "1"}});
+            if (!id.empty()) hide_window_layers_.push_back(id);
             if (e == std::string::npos) break;
             s = e + 1;
         }
     }
-    const bool want_hidden = !allow;
-    if (hidden_ != want_hidden) {
-        hidden_ = want_hidden;
-        // hide events go through the event filter with their registered attrs
-        // (audit-seton §4.11 difference 2); the original fires hidein when the
-        // mode-5 transition starts and hideout when it ends — this port has no
-        // hide transition, so the state change is the whole transition.
-        const std::string key = want_hidden ? "onhidein" : "onhideout";
-        const auto it = named_events_.find(key);
-        static const std::vector<std::pair<std::string, std::string>> kEmpty;
-        FireTagEvent(want_hidden ? "setonhidein" : "setonhideout",
-                     it == named_events_.end() ? kEmpty : it->second);
-    }
+    if (hidden_) return true;
+    // Enter the hide mode: hide the window layers, fire hidein and wait for
+    // the hide key (state 5). There is no timed transition.
+    for (const auto &id : hide_window_layers_)
+        compositor_->SetProps(id, {{"visible", "0"}});
+    hidden_ = true;
+    hide_waiting_ = true;
+    const auto it = named_events_.find("onhidein");
+    static const std::vector<std::pair<std::string, std::string>> kEmpty;
+    FireTagEvent("setonhidein", it == named_events_.end() ? kEmpty : it->second);
+    return true;
+}
+
+// Original state-5 exit: restore the hidden layers, leave the mode and fire
+// setonhideout (0x1400c6390/0x1400c646f). Hosts call this for their hide key.
+bool LuaEngine::NotifyHideToggle() {
+    if (!hidden_) return false;
+    for (const auto &id : hide_window_layers_)
+        if (compositor_) compositor_->SetProps(id, {{"visible", "1"}});
+    hide_window_layers_.clear();
+    hidden_ = false;
+    hide_waiting_ = false;
+    const auto it = named_events_.find("onhideout");
+    static const std::vector<std::pair<std::string, std::string>> kEmpty;
+    FireTagEvent("setonhideout", it == named_events_.end() ? kEmpty : it->second);
     return true;
 }
 

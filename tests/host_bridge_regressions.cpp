@@ -892,6 +892,41 @@ int main() {
               "the fallback writes the default");
     }
 
+    // ---- hide: enter the hidden state, leave it on the hide key ----------
+    // Original state 5 has no timed transition: hidein fires on entry, then the
+    // mode waits for input command 4 before restoring the layers and firing
+    // hideout (0x1400c10c6 / 0x1400c1b73 / 0x1400c646f).
+    {
+        artc::Compositor hc;
+        hc.Init(1280, 720);
+        artc::LuaEngine he;
+        Check(he.Init(&packs, ini, "windows", 1280, 720, &hc), "lua init for hide");
+        Check(he.DoString("e:tag{'lyc', id='hide.1', width='32', height='32',"
+                          " color='ff0000'};"
+                          "hideIn=0; hideOut=0;"
+                          "function onHideIn(e,p) hideIn=hideIn+1 end;"
+                          "function onHideOut(e,p) hideOut=hideOut+1 end;"
+                          "e:tag{'setonhidein', handler='calllua', ['function']='onHideIn'};"
+                          "e:tag{'setonhideout', handler='calllua', ['function']='onHideOut'}",
+                          "hide-setup"), "define hide handlers");
+        Check(he.DispatchTag("hide", {{"allow", "0"}, {"window", "hide.1"}}, false),
+              "enter the hidden state");
+        Check(he.Hidden(), "the engine reports hidden");
+        Check(he.DoString("assert(hideIn==1 and hideOut==0, 'i='..hideIn..' o='..hideOut)",
+                          "hide-in"), "entering the hide state fires hidein once");
+        Check(hc.DescribeDrawList(16).find("hide.1") == std::string::npos,
+              "the window layers are not drawn while hidden");
+        Check(he.NotifyHideToggle(), "the hide key leaves the hidden state");
+        Check(!he.Hidden(), "the engine reports visible again");
+        Check(he.DoString("assert(hideIn==1 and hideOut==1, 'i='..hideIn..' o='..hideOut)",
+                          "hide-out"), "the hide key fires hideout once");
+        Check(hc.DescribeDrawList(16).find("hide.1") != std::string::npos,
+              "the window layers are drawn again");
+        Check(!he.NotifyHideToggle(), "a second hide-key event is a no-op");
+        Check(he.DoString("assert(hideIn==1 and hideOut==1)", "hide-idempotent"),
+              "no duplicate hide events");
+    }
+
     // ---- generic seton events the engine has no built-in trigger for -----
     // backlogin/out and dirchg are raised through NotifySetonEvent; the
     // registration + filter + dispatch path is the same as every other event.
