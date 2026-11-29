@@ -94,6 +94,12 @@ All notable changes to this project are recorded here. The format follows
   Two checks were stale expectations (fixed pixels that moved when effect
   padding became part of the advance; inspecting restored anime layers before
   a Draw attaches their textures) and were updated.
+- `trans` honours `type` and `input` like the original: type=0 is an
+  immediate cut that discards the retained frame (the script does not wait),
+  type=1 stays a plain fade even when a rule is named, type=2 is the rule
+  wipe; `input=0` makes the transition unskippable (the following `wait`
+  consumes the flag), and a coloured rule image is rejected with an error
+  instead of being silently converted.
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
