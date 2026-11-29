@@ -172,6 +172,7 @@ LuaEngine::TagTable() {
         // lua/statusbar/vibrate/purchase/trophy share one handler that is a bare
         // `ret 0` in this build, so a no-op is exactly the original behaviour;
         // uidel only removes a slider widget (we have none).
+        {"debugprint", &LuaEngine::TagDebugPrint},
         {"lua", &LuaEngine::TagNoOp}, {"statusbar", &LuaEngine::TagNoOp},
         {"vibrate", &LuaEngine::TagNoOp}, {"purchase", &LuaEngine::TagNoOp},
         {"trophy", &LuaEngine::TagNoOp}, {"uidel", &LuaEngine::TagUiDel},

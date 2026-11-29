@@ -263,6 +263,17 @@ bool LuaEngine::TagVarRaw(lua_State *L) {
     return true;
 }
 
+// [debugprint level= data=] — the original formats "%s(%d): %s" (script file,
+// level, data) into the debug console (0x1400c8c50). Our log is the console
+// equivalent; the level maps to the log severity.
+bool LuaEngine::TagDebugPrint(const std::string &tag, TagAttrs &m) {
+    const std::string data = m.count("data") ? m["data"] : "";
+    const int level = m.count("level") ? std::atoi(m["level"].c_str()) : 0;
+    Log(level >= 2 ? kLogError : kLogInfo,
+        "debugprint(" + std::to_string(level) + "): " + data);
+    return true;
+}
+
 bool LuaEngine::TagDebugRaw(lua_State *L) {
     lua_getfield(L, 2, "mode");
     lua_getfield(L, 2, "level");

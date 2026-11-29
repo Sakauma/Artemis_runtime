@@ -505,6 +505,15 @@ int main() {
         cs.RunEnterFrame();
     }
 
+    // ---- debugprint: the debug channel is a log line --------------------
+    {
+        artc::LuaEngine dbg;
+        Check(dbg.Init(&packs, ini, "windows", 1280, 720), "lua init for debugprint");
+        Check(dbg.DispatchTag("debugprint", {{"level", "2"}, {"data", "hello"}}, false),
+              "debugprint dispatches");
+        Check(dbg.DispatchTag("debugprint", {}, false), "debugprint without attributes");
+    }
+
     // ---- os.execute() is the "shell exists" probe -----------------------
     {
         artc::LuaEngine se;

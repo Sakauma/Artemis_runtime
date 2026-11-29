@@ -347,6 +347,8 @@ private:
     // var / debug (lua_tags_var.cpp)
     bool TagVarRaw(lua_State *L);
     bool TagDebugRaw(lua_State *L);
+    // [debugprint level= data=] — debug-channel log line (0x1400c8c50).
+    bool TagDebugPrint(const std::string &tag, TagAttrs &m);
     // input / auto-mode / event registries (lua_tags_input.cpp)
     bool TagAutoMode(const std::string &tag, TagAttrs &m);
     bool TagExecAutoMode(const std::string &tag, TagAttrs &m);
