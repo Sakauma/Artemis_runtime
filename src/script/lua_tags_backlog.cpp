@@ -251,6 +251,11 @@ bool LuaEngine::OpenBacklogViewer() {
     if (opened) {
         backlog_bound_ = true;
         backlog_displayed_min_ = static_cast<int>(backlog_pages_.size()) - 1;
+        // The page layout writes model+0x3a8 (seen as subobject +0x398 from the
+        // CDisplayObject at model+0x10, 0x14011f8f0/0x140120183). With one
+        // page rendered at a time the port sets max = cursor; the draw loop
+        // (0x14011df30) needs min <= max >= 0 to draw anything.
+        backlog_displayed_max_ = backlog_displayed_min_;
         backlog_scroll_ = 0;
         backlog_pages_.back().has_renderable = true;
         RenderBacklogPage();
@@ -289,6 +294,7 @@ bool LuaEngine::BacklogNavigate(bool back, bool next) {
     if (backlog_displayed_min_ >= 0 &&
         static_cast<size_t>(backlog_displayed_min_) < backlog_pages_.size())
         backlog_pages_[static_cast<size_t>(backlog_displayed_min_)].has_renderable = true;
+    backlog_displayed_max_ = backlog_displayed_min_;
     RenderBacklogPage();
     return false;
 }

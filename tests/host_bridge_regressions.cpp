@@ -792,6 +792,8 @@ int main() {
         Check(bv.OpenBacklogViewer(), "open the viewer");
         Check(bv.BacklogViewerOpen() && bv.BacklogDisplayedMin() == 2,
               "the viewer opens on the last page");
+        Check(bv.BacklogDisplayedMax() == 2,
+              "opening the viewer displays exactly the current page");
         Check(bv.BacklogPageAt(2) && bv.BacklogPageAt(2)->has_renderable,
               "the current page is rendered into the bound layer");
         Check(bv.BacklogNavigate(false, true),
@@ -800,6 +802,7 @@ int main() {
         Check(bv.OpenBacklogViewer() && bv.BacklogDisplayedMin() == 2, "reopen the viewer");
         Check(!bv.BacklogNavigate(true, false) && bv.BacklogDisplayedMin() == 1,
               "navigate back moves the cursor");
+        Check(bv.BacklogDisplayedMax() == 1, "navigating moves the displayed range too");
         Check(!bv.BacklogNavigate(true, false) && bv.BacklogDisplayedMin() == 0,
               "navigate back to the first page");
         Check(bv.BacklogNavigate(true, false),
