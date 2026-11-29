@@ -50,6 +50,11 @@
 
 using namespace artc;
 
+// [ime] host text input: installed once per session by Engine::Boot; the
+// implementation lives after the host helpers because it needs the Engine
+// metrics (stage size, view size) and the window.
+void InstallMacTextInput(artc::LuaEngine &lua);
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -168,6 +173,7 @@ bool WriteSnapshot(const std::string &path, const std::vector<uint8_t> &png) {
 // Set while a native [dialog] input box is up so the frame timer does not
 // re-enter the engine from inside the nested modal run loop.
 BOOL g_dialog_open = NO;
+
 
 struct Engine {
     struct RawInput {
@@ -443,6 +449,7 @@ struct Engine {
             g_dialog_open = NO;
             return accepted;
         });
+        InstallMacTextInput(ctx->lua());
         if (!ctx->BootFramework()) return false;
         booted = true;
         return true;
@@ -923,6 +930,175 @@ NSSize FitStageToScreen(int stage_w, int stage_h) {
 }
 
 } // namespace
+
+// ---- [ime] host text input backend -------------------------------------
+// The original field branch is a real Win32 EDIT child window
+// (0x1401909c1): the system IME owns composition/candidates and the engine
+// only reads/writes its text. macOS equivalent: a small floating panel with
+// an NSTextField placed over the game at the tag's rect, kept key while the
+// session runs. The non-field branch reuses the same control; system
+// composition/candidates replace the original's self-painted overlay.
+@interface ArctTextInputWindow : NSPanel
+@end
+@implementation ArctTextInputWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+@end
+
+class MacTextInputBackend;
+
+@interface ArctTextInputTarget : NSObject <NSTextFieldDelegate>
+- (void)commitAction:(id)sender;
+@end
+
+static MacTextInputBackend *g_text_input_backend = nullptr;
+
+class MacTextInputBackend : public artc::LuaEngine::TextInputBackend {
+public:
+    void Open(const artc::LuaEngine::TextInputRequest &request) override {
+        @autoreleasepool {
+            EnsureWindow();
+            committed_ = false;
+            closed_ = false;
+            [field_ setStringValue:Ns(request.initial)];
+            if (g_main_window) [g_main_window makeKeyAndOrderFront:nil];
+            [window_ makeKeyAndOrderFront:nil];
+            [window_ makeFirstResponder:field_];
+            [field_ selectText:nil];
+            SetRect(request);
+        }
+    }
+    void SetRect(const artc::LuaEngine::TextInputRequest &request) override {
+        if (!window_) return;
+        @autoreleasepool {
+            NSRect r = ScreenRect(request);
+            [window_ setFrame:r display:YES];
+            [field_ setFrame:NSInsetRect([[window_ contentView] bounds], 3, 3)];
+        }
+    }
+    artc::LuaEngine::TextInputState Poll() override {
+        artc::LuaEngine::TextInputState state;
+        if (!field_) {
+            state.closed = true;
+            return state;
+        }
+        @autoreleasepool {
+            NSString *text = [field_ stringValue];
+            state.text = text ? [text UTF8String] : std::string();
+            state.committed = committed_;
+            state.closed = closed_;
+            committed_ = false;
+        }
+        return state;
+    }
+    void Close() override {
+        @autoreleasepool {
+            if (window_) [window_ orderOut:nil];
+            if (g_main_window) {
+                NSView *view = [g_main_window contentView];
+                [g_main_window makeKeyAndOrderFront:nil];
+                if (view) [g_main_window makeFirstResponder:view];
+            }
+            committed_ = false;
+        }
+    }
+    void MarkCommitted() { committed_ = true; }
+
+private:
+    static NSString *Ns(const std::string &text) {
+        NSString *s = [NSString stringWithUTF8String:text.c_str()];
+        return s ?: @"";
+    }
+    // Game/stage rect -> view points (letterboxed, top-left origin because
+    // ArctView is flipped) -> window rect -> screen rect.
+    NSRect ScreenRect(const artc::LuaEngine::TextInputRequest &request) const {
+        float stage_w = 1280, stage_h = 720, pt_w = 1280, pt_h = 720;
+        if (g_engine) {
+            stage_w = (float)g_engine->stage_w;
+            stage_h = (float)g_engine->stage_h;
+            pt_w = g_engine->pt_w > 0 ? g_engine->pt_w : stage_w;
+            pt_h = g_engine->pt_h > 0 ? g_engine->pt_h : stage_h;
+        }
+        const float scale = std::min(pt_w / stage_w, pt_h / stage_h);
+        const float vw = stage_w * scale, vh = stage_h * scale;
+        const float ox = (pt_w - vw) * 0.5f, oy = (pt_h - vh) * 0.5f;
+        float w = std::max(60.0f, request.width * scale);
+        float h = std::max(26.0f, request.height * scale);
+        float x = ox + request.left * scale;
+        float y = oy + request.top * scale;
+        if (pt_w > 0) {
+            if (x + w > pt_w) x = std::max(0.0f, pt_w - w);
+            if (x < 0) { x = 0; w = std::min(w, pt_w); }
+        }
+        if (pt_h > 0) {
+            if (y + h > pt_h) y = std::max(0.0f, pt_h - h);
+            if (y < 0) { y = 0; h = std::min(h, pt_h); }
+        }
+        NSRect view_rect = NSMakeRect(x, y, w, h);
+        NSWindow *window = g_main_window;
+        NSView *view = window ? [window contentView] : nil;
+        if (!window || !view) return view_rect;
+        NSRect window_rect = [view convertRect:view_rect toView:nil];
+        return [window convertRectToScreen:window_rect];
+    }
+    void EnsureWindow() {
+        if (window_) return;
+        @autoreleasepool {
+            window_ = [[ArctTextInputWindow alloc]
+                initWithContentRect:NSMakeRect(0, 0, 240, 26)
+                          styleMask:NSWindowStyleMaskBorderless
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+            [window_ setLevel:NSFloatingWindowLevel];
+            [window_ setReleasedWhenClosed:NO];
+            [window_ setOpaque:YES];
+            [window_ setBackgroundColor:[NSColor colorWithCalibratedWhite:0.1 alpha:0.96]];
+            [window_ setHasShadow:YES];
+            field_ = [[NSTextField alloc] initWithFrame:NSInsetRect(
+                [[window_ contentView] bounds], 3, 3)];
+            [field_ setFont:[NSFont systemFontOfSize:16]];
+            [field_ setBezeled:YES];
+            [field_ setDrawsBackground:YES];
+            [field_ setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
+            target_ = [[ArctTextInputTarget alloc] init];
+            [field_ setDelegate:target_];
+            [field_ setTarget:target_];
+            [field_ setAction:@selector(commitAction:)];
+            [[window_ contentView] addSubview:field_];
+            g_text_input_backend = this;
+        }
+    }
+    ArctTextInputWindow *window_ = nil;
+    NSTextField *field_ = nil;
+    ArctTextInputTarget *target_ = nil;
+    bool committed_ = false;
+    bool closed_ = false;
+};
+
+@implementation ArctTextInputTarget
+- (void)commitAction:(id)sender {
+    (void)sender;
+    if (g_text_input_backend) g_text_input_backend->MarkCommitted();
+}
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView
+    doCommandBySelector:(SEL)selector {
+    (void)control;
+    (void)textView;
+    if (selector == @selector(insertNewline:) ||
+        selector == @selector(insertNewlineIgnoringFieldEditor:)) {
+        if (g_text_input_backend) g_text_input_backend->MarkCommitted();
+        return YES;
+    }
+    // The original has no cancel path: Escape must not end the session.
+    if (selector == @selector(cancelOperation:)) return YES;
+    return NO;
+}
+@end
+
+void InstallMacTextInput(artc::LuaEngine &lua) {
+    static MacTextInputBackend backend;
+    lua.SetTextInputBackend(&backend);
+}
+
 
 // ---------------------------------------------------------------------------
 
