@@ -74,6 +74,15 @@ bool AudioChannels::IsPlaying(const std::string& channel) const {
     return it != current_.end() && output_.IsPlaying(it->second);
 }
 
+void AudioChannels::FinishChannel(const std::string& channel) {
+    const auto c = current_.find(channel);
+    if (c == current_.end()) return;
+    const std::string voice = c->second;
+    output_.Stop(voice);
+    voices_.erase(voice);
+    current_.erase(c);
+}
+
 std::vector<AudioChannels::VoiceState> AudioChannels::Snapshot() const {
     std::vector<VoiceState> out;
     for (const auto &c : current_) {

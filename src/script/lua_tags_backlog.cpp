@@ -14,6 +14,7 @@
 #include "log/logger.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -235,11 +236,19 @@ void LuaEngine::RenderBacklogPage() {
         const unsigned long parsed = std::strtoul(it->second.c_str(), nullptr, 16);
         if (parsed <= 0xffffff) color = static_cast<uint32_t>(parsed);
     }
-    // The three model margins (ctx+0xc0 +0x398/39c/3a0, top/middle/bottom) are
-    // stored for scripts/hosts but the original's layout use for them was not
-    // fully resolved; the renderer keeps the layer's full text width.
+    // set_margin_top/middle/bottom write ctx+0xc0 +0x398/+0x39c/+0x3a0 as
+    // floats (0x1400d2ec7/0x1400d2f92/0x1400d305d). The view layout consumes
+    // them; the exact line algorithm is not reproduced, but the text origin can
+    // carry the top margin and the scroll offset (SetText's left/top become the
+    // layer's content offsets, not its position). The middle margin (line
+    // spacing) has no equivalent in the port's text atlas.
     const float wrap = info.width > 1 ? info.width : 0;
-    compositor_->SetText(backlog_layer_id_, page.text, size, color, wrap, page.font);
+    std::map<std::string, std::string> style = page.font;
+    char top[32];
+    std::snprintf(top, sizeof(top), "%g", backlog_margin_[0] - backlog_scroll_);
+    style["left"] = "0";
+    style["top"] = top;
+    compositor_->SetText(backlog_layer_id_, page.text, size, color, wrap, style);
     page.has_renderable = true;
 }
 

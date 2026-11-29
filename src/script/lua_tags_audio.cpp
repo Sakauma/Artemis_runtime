@@ -66,6 +66,10 @@ bool LuaEngine::TagAudio(const std::string &tag, TagAttrs &m) {
     }
     if (op == "sstop" || op == "sestop") {
         sounds_->Stop(channel, time, now);
+        // The original's natural-end callback is invoked by CSoundPlayer::Update
+        // only; an explicit Stop never runs it (the callback stays in +0x50 but
+        // the voice is dead), so a pending setonsoundfinish must be dropped.
+        CancelSoundFinish(channel);
         return true;
     }
     if (op == "sfade" || op == "sefade") {
@@ -81,6 +85,8 @@ bool LuaEngine::TagAudio(const std::string &tag, TagAttrs &m) {
 
 bool LuaEngine::TagAllSoundStopRaw(lua_State *L) {
     if (audio_) audio_->StopAll();
+    onsoundfinish_.clear();
+    soundfinish_seen_.clear();
     return true;
 }
 

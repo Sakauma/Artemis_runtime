@@ -1721,7 +1721,8 @@ int main() {
         sf.RunEnterFrame();
         Check(sf.DoString("assert(#soundDone == 0, 'n=' .. #soundDone)", "check-still"),
               "a playing channel does not fire");
-        Check(sf.DispatchTag("sestop", {{"id", "5"}, {"time", "0"}}, false), "stop SE 5");
+        // A natural end (backend EOF) fires; an explicit stop must not.
+        snd.FinishChannel("5");
         sf.RunEnterFrame();
         Check(sf.DoString("assert(#soundDone == 1 and soundDone[1] == '5:voice', "
                           "'d=' .. tostring(soundDone[1]))", "check-fired"),
@@ -1734,10 +1735,22 @@ int main() {
                                                   {"function", "onSoundDone"}}, false),
               "arm SE 6");
         Check(sf.DispatchTag("delonsoundfinish", {{"id", "6"}}, false), "disarm SE 6");
-        Check(sf.DispatchTag("sestop", {{"id", "6"}, {"time", "0"}}, false), "stop SE 6");
+        snd.FinishChannel("6");
         sf.RunEnterFrame();
         Check(sf.DoString("assert(#soundDone == 1, 'n=' .. #soundDone)", "check-disarm"),
               "delonsoundfinish cancels the event");
+        // An explicit sestop never runs the finish callback (the original's
+        // Stop does not invoke CSoundPlayer+0x50).
+        Check(sf.DispatchTag("seplay", {{"id", "7"}, {"file", ":se/z.ogg"},
+                                        {"time", "0"}}, false), "play SE 7");
+        Check(sf.DispatchTag("setonsoundfinish", {{"id", "7"}, {"handler", "calllua"},
+                                                  {"function", "onSoundDone"}}, false),
+              "arm SE 7");
+        sf.RunEnterFrame();
+        Check(sf.DispatchTag("sestop", {{"id", "7"}, {"time", "0"}}, false), "stop SE 7");
+        sf.RunEnterFrame();
+        Check(sf.DoString("assert(#soundDone == 1, 'n=' .. #soundDone)", "check-stop"),
+              "an explicit stop does not fire setonsoundfinish");
     }
 
     // ---- wait: video= completes immediately when no movie is live, and

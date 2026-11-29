@@ -373,6 +373,9 @@ public:
     double NowMs() const;
     // KrKr2-Next: fire due setonsoundfinish callbacks (called per frame).
     void PollSoundFinish();
+    // Explicit sstop/sestop does not run the registered finish callback in the
+    // original (Stop never invokes CSoundPlayer+0x50); drop its registration.
+    void CancelSoundFinish(const std::string &channel);
 
 private:
     static int l_tag(lua_State *L);

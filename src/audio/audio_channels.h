@@ -39,6 +39,12 @@ public:
     // True once the channel has been used at least once — the original's
     // channel table, which [setonsoundfinish] requires before arming.
     bool HasChannel(const std::string& channel) const { return known_.count(channel) != 0; }
+    // Diagnostic/test hook: emulate the backend reaching end-of-stream for the
+    // channel's current voice (no explicit-stop bookkeeping). The engine's
+    // per-frame poll then observes IsPlaying()==false and runs the registered
+    // setonsoundfinish, exactly like the original's CSoundPlayer::Update EOF
+    // path; an explicit Stop suppresses that callback instead.
+    void FinishChannel(const std::string& channel);
     void Update(double now_ms);
     // Drop all channel state (the [alldelete] tag): stop nothing at the output
     // — the caller does Audio::StopAll — and forget voices/current files so

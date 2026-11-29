@@ -2469,6 +2469,16 @@ void LuaEngine::UpdateEmotes() {
     }
 }
 
+void LuaEngine::CancelSoundFinish(const std::string &channel) {
+    static const std::string kBgmKey = std::string("\x01") + "bgm";
+    onsoundfinish_.erase(channel);
+    soundfinish_seen_.erase(channel);
+    if (channel == "bgm") {
+        onsoundfinish_.erase(kBgmKey);
+        soundfinish_seen_.erase(kBgmKey);
+    }
+}
+
 // KrKr2-Next: setonsoundfinish callbacks — the framework registers
 // `sesys_voiceend` etc. after seplay; fire each once its voice has ended.
 void LuaEngine::PollSoundFinish() {
