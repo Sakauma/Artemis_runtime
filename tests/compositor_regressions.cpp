@@ -1646,9 +1646,9 @@ int main() {
                 command.attrs["file"]="missing.png";
         Check(!scene.RestoreScene(bad_animation,error),"missing anime frame rejected before mutation");
         Check(scene.Layers().size()==before_animation.size(),"missing anime frame preserves scene");
-        scene.SetAnimeFrame("finished","init","small.tga",0,1,{{"clip","0,0,4,4"}},2000);
-        scene.SetAnimeFrame("finished","add","small.tga",500,1,{{"clip","8,0,4,4"}},2000);
-        scene.SetAnimeFrame("finished","end","",500,1,{},2000);
+        scene.SetAnimeFrame("finished","init","small.tga",0,0,{{"clip","0,0,4,4"}},2000);
+        scene.SetAnimeFrame("finished","add","small.tga",500,0,{{"clip","8,0,4,4"}},2000);
+        scene.SetAnimeFrame("finished","end","",500,0,{},2000);
         scene.Update(2500);
         scene.Draw();
         Check(scene.CaptureScene(commands,error),"capture completed finite anime");
