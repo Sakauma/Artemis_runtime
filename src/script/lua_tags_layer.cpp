@@ -76,7 +76,12 @@ bool LuaEngine::TagLyCreate(const std::string &tag, TagAttrs &m) {
     if (file != m.end() && !file->second.empty()) {
         if (packs_) {
             compositor_->SetPackManager(packs_);
-            compositor_->LoadImage(id, ResolvePackPath(file->second));
+            const auto mask = m.find("mask");
+            if (mask != m.end() && !mask->second.empty())
+                compositor_->LoadImageMasked(id, ResolvePackPath(file->second),
+                                             ResolvePackPath(mask->second));
+            else
+                compositor_->LoadImage(id, ResolvePackPath(file->second));
         }
         compositor_->SetLayerAnchorCenter(id);
         return true;

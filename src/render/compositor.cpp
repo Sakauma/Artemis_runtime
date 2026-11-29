@@ -30,6 +30,21 @@
 #include "util/save_storage.h"
 
 namespace artc {
+// Coarse alpha map for [lyprop clickablethreshold]: 32x32 max-alpha samples.
+static void BuildAlphaGrid(Layer &l, const uint8_t *rgba, int w, int h) {
+    if (!rgba || w < 1 || h < 1) return;
+    constexpr int kGrid = 32;
+    l.alpha_grid.assign(kGrid * kGrid, 0);
+    l.alpha_grid_w = kGrid;
+    l.alpha_grid_h = kGrid;
+    for (int gy = 0; gy < kGrid; ++gy) {
+        const int sy = std::min(h - 1, (int)((gy + 0.5f) * h / kGrid));
+        for (int gx = 0; gx < kGrid; ++gx) {
+            const int sx = std::min(w - 1, (int)((gx + 0.5f) * w / kGrid));
+            l.alpha_grid[gy * kGrid + gx] = rgba[((size_t)sy * w + sx) * 4 + 3];
+        }
+    }
+}
 
 // Glyph raster supersampling: the stage is authored at 1600x900 but Retina
 // backing stores are ~1.8x larger, so text is upscaled and looks soft. With
@@ -543,7 +558,19 @@ bool Compositor::ContainsPoint(const Layer& l, float x, float y) const {
     if (!m.visible || !l.texture || !std::isfinite(det) || std::abs(det)<1e-8f) return false;
     x-=m.tx; y-=m.ty;
     const float local_x=(m.d*x-m.c*y)/det, local_y=(m.a*y-m.b*x)/det;
-    return local_x>=0 && local_y>=0 && local_x<l.w && local_y<l.h;
+    if (!(local_x>=0 && local_y>=0 && local_x<l.w && local_y<l.h)) return false;
+    if (l.clickable_threshold <= 0 || l.alpha_grid.empty() ||
+        l.alpha_grid_w < 1 || l.alpha_grid_h < 1 || l.w <= 0 || l.h <= 0)
+        return true;
+    // [lyprop clickablethreshold] — sample the coarse alpha map at the point,
+    // mapped through the current UV crop so a sprite-sheet cell is judged by
+    // its own pixels.
+    const float u = l.u0 + (local_x / l.w) * (l.u1 - l.u0);
+    const float v = l.v0 + (local_y / l.h) * (l.v1 - l.v0);
+    const int gx = std::clamp((int)(u * l.alpha_grid_w), 0, l.alpha_grid_w - 1);
+    const int gy = std::clamp((int)(v * l.alpha_grid_h), 0, l.alpha_grid_h - 1);
+    const int alpha = l.alpha_grid[gy * l.alpha_grid_w + gx];
+    return alpha >= l.clickable_threshold;
 }
 
 bool Compositor::ParentDelta(const std::string& id, float dx, float dy, float* x, float* y) const {
@@ -1410,6 +1437,80 @@ void Compositor::CaptureFrame() {
     glBindFramebuffer(GL_FRAMEBUFFER, previous_fbo);
 }
 
+bool Compositor::LoadImageMasked(const std::string &id, const std::string &file,
+                                 const std::string &mask_file) {
+    ++revision_;
+    if (!gl_ready_ || !packs_) return false;
+    auto read_image = [&](const std::string &name, std::vector<uint8_t> &out) {
+        static const char *exts[] = {"", ".png", ".jpg", ".jpeg"};
+        for (const char *e : exts) {
+            if (packs_->Read(name + e, out) ||
+                ReadSaveFile(SavePath(save_directory_, name + e), out))
+                return true;
+        }
+        return false;
+    };
+    std::vector<uint8_t> base_bytes, mask_bytes;
+    if (!read_image(file, base_bytes)) {
+        Log(kLogWarn, "lyc: image not found: " + file);
+        return false;
+    }
+    if (!read_image(mask_file, mask_bytes)) {
+        // The original reports "file not found or unsupported" and does not
+        // create the layer when the mask cannot be loaded.
+        Log(kLogError, "lyc: mask not found: " + mask_file);
+        return false;
+    }
+    int bw = 0, bh = 0, bc = 0, mw = 0, mh = 0, mc = 0;
+    uint8_t *base = stbi_load_from_memory(base_bytes.data(), (int)base_bytes.size(),
+                                          &bw, &bh, &bc, 4);
+    uint8_t *mask = stbi_load_from_memory(mask_bytes.data(), (int)mask_bytes.size(),
+                                          &mw, &mh, &mc, 4);
+    if (!base || !mask || mw < 1 || mh < 1) {
+        if (base) stbi_image_free(base);
+        if (mask) stbi_image_free(mask);
+        Log(kLogError, "lyc: cannot decode mask for: " + file);
+        return false;
+    }
+    for (int y = 0; y < bh; ++y) {
+        const int my = std::min(mh - 1, (int)((int64_t)y * mh / bh));
+        for (int x = 0; x < bw; ++x) {
+            const int mx = std::min(mw - 1, (int)((int64_t)x * mw / bw));
+            uint8_t &a = base[((size_t)y * bw + x) * 4 + 3];
+            a = (uint8_t)((a * mask[((size_t)my * mw + mx) * 4 + 3]) / 255);
+        }
+    }
+    stbi_image_free(mask);
+    const uint32_t tex = CreateTexture(base, bw, bh);
+    // Replace or create, mirroring the inline LoadImage path.
+    for (auto &l : layers_) {
+        if (l.id != id) continue;
+        if (l.texture) glDeleteTextures(1, &l.texture);
+        l.texture = tex;
+        l.tex_w = bw; l.tex_h = bh;
+        l.content_x = l.content_y = 0;
+        l.glyphs.clear(); l.text.clear();
+        l.source_file = file;
+        l.w = (float)bw; l.h = (float)bh;
+        l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
+        BuildAlphaGrid(l, base, bw, bh);
+        stbi_image_free(base);
+        return true;
+    }
+    Layer l;
+    l.id = id;
+    l.source_file = file;
+    l.texture = tex;
+    l.tex_w = bw; l.tex_h = bh;
+    l.w = (float)bw; l.h = (float)bh;
+    l.z = 0;
+    BuildAlphaGrid(l, base, bw, bh);
+    stbi_image_free(base);
+    InvalidateLayerIndex();
+    layers_.push_back(std::move(l));
+    return true;
+}
+
 void Compositor::DiscardTransitionFrame() {
     trans_active_ = false;
     trans_have_frame_ = false;
@@ -1711,6 +1812,7 @@ bool Compositor::AttachDecoded(const std::string &id, const std::string &file, i
         // adopt the decoded size now — unless the script set one explicitly.
         if (l.w <= 0) l.w = (float)w;
         if (l.h <= 0) l.h = (float)h;
+        BuildAlphaGrid(l, pixels, w, h);
         l.source_file = file;
         if (!l.pending_clip.empty()) {
             const std::string clip = std::move(l.pending_clip);
@@ -1882,6 +1984,7 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
                 l.source_file = file;
                 l.w = (float)cached->second.w; l.h = (float)cached->second.h;
                 l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
+                BuildAlphaGrid(l, cached->second.rgba.data(), cached->second.w, cached->second.h);
                 if (std::getenv("ARTC_LAYER_TRACE"))
                     Log(kLogInfo, "layer-trace: cache-hit " + id + " " + std::to_string(cached->second.w) +
                                       "x" + std::to_string(cached->second.h) + " " + cache_key);
@@ -1891,6 +1994,7 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
             Layer nc; nc.id = id; nc.source_file = file; nc.texture = tex;
             nc.tex_w = cached->second.w; nc.tex_h = cached->second.h;
             nc.w = (float)cached->second.w; nc.h = (float)cached->second.h;
+            BuildAlphaGrid(nc, cached->second.rgba.data(), cached->second.w, cached->second.h);
             InvalidateLayerIndex();
             layers_.push_back(std::move(nc));
             if (std::getenv("ARTC_LAYER_TRACE"))
@@ -2061,6 +2165,10 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
             // following lyc can apply a new sprite-sheet crop/display size.
             l.w = (float)w; l.h = (float)h;
             l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
+#if 1
+            if (const auto ci = image_cache_.find(cache_key); ci != image_cache_.end())
+                BuildAlphaGrid(l, ci->second.rgba.data(), ci->second.w, ci->second.h);
+#endif
             Log(kLogDebug, "lyc: replaced " + id);
             return true;
         }
@@ -2072,6 +2180,8 @@ bool Compositor::LoadImage(const std::string &id, const std::string &file) {
     l.tex_w = w; l.tex_h = h;
     l.w = (float)w; l.h = (float)h;
     l.z = 0;
+    if (const auto ci = image_cache_.find(cache_key); ci != image_cache_.end())
+        BuildAlphaGrid(l, ci->second.rgba.data(), ci->second.w, ci->second.h);
     InvalidateLayerIndex();
     layers_.push_back(l);
     Log(kLogDebug, "lyc: added " + id + " " + std::to_string(w) + "x" + std::to_string(h));
@@ -2573,6 +2683,16 @@ void Compositor::SetProps(const std::string &id,
             else if (kv.first == "visible") l.visible = (kv.second != "0");
             else if (kv.first == "z") l.z = ToI(kv.second);
             else if (kv.first == "draggable") l.draggable = (kv.second != "0");
+            else if (kv.first == "clickablethreshold") {
+                // 0-255 alpha threshold for hit testing (0 = rect only).
+                const int t = ToI(kv.second);
+                l.clickable_threshold = t < 0 ? 0 : (t > 255 ? 255 : t);
+            }
+            else if (kv.first == "clickablethreshold") {
+                // 0-255 alpha threshold for hit testing (0 = rect only).
+                const int t = ToI(kv.second);
+                l.clickable_threshold = t < 0 ? 0 : (t > 255 ? 255 : t);
+            }
             else if (kv.first == "dragarea") {
                 // {left, top, right, bottom} — offsets in stage units
                 if (std::sscanf(kv.second.c_str(), "%f,%f,%f,%f",
@@ -2581,10 +2701,27 @@ void Compositor::SetProps(const std::string &id,
                 }
             }
             else if (kv.first == "clip") {
-                // "x,y,w,h" → normalized UV crop
-                int cx = 0, cy = 0, cw = 0, chh = 0;
-                if (std::sscanf(kv.second.c_str(), "%d,%d,%d,%d", &cx, &cy, &cw, &chh) == 4 &&
-                    l.effect.intermediate==0 && cw > 0 && chh > 0) {
+                // "x,y,w,h" — the original splits on commas into exactly four
+                // segments and atof's each (0x140114c0f), storing
+                // {l, t, w, h, right=l+w-1, bottom=t+h-1} with no positivity
+                // or render-mode gate. We keep the normalized-UV form.
+                float cx = 0, cy = 0, cw = 0, chh = 0;
+                const char *cs = kv.second.c_str();
+                char *ce = nullptr;
+                bool parsed = true;
+                float vals[4];
+                for (int k = 0; k < 4; ++k) {
+                    vals[k] = std::strtof(cs, &ce);
+                    if (ce == cs) { parsed = false; break; }
+                    cs = ce;
+                    if (k < 3) {
+                        if (*cs != ',') { parsed = false; break; }
+                        ++cs;
+                    }
+                }
+                if (parsed && *cs != '\0') parsed = false;
+                if (parsed) { cx = vals[0]; cy = vals[1]; cw = vals[2]; chh = vals[3]; }
+                if (parsed && cw > 0 && chh > 0) {
                     if (l.tex_w > 0 && l.tex_h > 0) {
                         l.pending_clip.clear();
                         l.u0 = (float)cx / l.tex_w;      l.v0 = (float)cy / l.tex_h;
@@ -3325,6 +3462,45 @@ bool Compositor::InitGl() { return false; }
 // HitLayer/DumpRects; no GL object is created on the host.
 constexpr uint32_t kHostTexture = 0xFFFFFFFFu;
 
+bool Compositor::LoadImageMasked(const std::string &id, const std::string &file,
+                                 const std::string &mask_file) {
+    ++revision_;
+    if (!packs_) return false;
+    static const char *exts[] = {"", ".png", ".jpg", ".jpeg"};
+    std::vector<uint8_t> bytes, mask;
+    auto read_image = [&](const std::string &name, std::vector<uint8_t> &out) {
+        for (const char *e : exts)
+            if (packs_->Read(name + e, out)) return true;
+        return false;
+    };
+    if (!read_image(file, bytes) || !read_image(mask_file, mask)) {
+        Log(kLogError, "lyc: image or mask not found: " + file);
+        return false;
+    }
+    int w = 0, h = 0, c = 0;
+    uint8_t *px = stbi_load_from_memory(bytes.data(), (int)bytes.size(), &w, &h, &c, 4);
+    if (!px) return false;
+    stbi_image_free(px);
+    for (auto &l : layers_) {
+        if (l.id != id) continue;
+        l.texture = kHostTexture;
+        l.tex_w = w; l.tex_h = h;
+        l.w = (float)w; l.h = (float)h;
+        l.u0 = l.v0 = 0; l.u1 = l.v1 = 1;
+        l.source_file = file;
+        return true;
+    }
+    Layer l;
+    l.id = id;
+    l.texture = kHostTexture;
+    l.tex_w = w; l.tex_h = h;
+    l.w = (float)w; l.h = (float)h;
+    l.source_file = file;
+    InvalidateLayerIndex();
+    layers_.push_back(l);
+    return true;
+}
+
 bool Compositor::LoadSolidImage(const std::string &id, int w, int h, uint32_t) {
     if (w < 1 || h < 1) return false;
     ++revision_;
@@ -3463,9 +3639,25 @@ void Compositor::SetProps(const std::string &id,
                 }
             }
             else if (kv.first == "clip") {
-                int cx = 0, cy = 0, cw = 0, chh = 0;
-                if (std::sscanf(kv.second.c_str(), "%d,%d,%d,%d", &cx, &cy, &cw, &chh) == 4 &&
-                    l.effect.intermediate==0 && l.tex_w > 0 && l.tex_h > 0 && cw > 0 && chh > 0) {
+                // Same contract as the GL path: four comma-separated floats,
+                // no render-mode gate (0x140114c0f).
+                float cx = 0, cy = 0, cw = 0, chh = 0;
+                const char *cs = kv.second.c_str();
+                char *ce = nullptr;
+                bool parsed = true;
+                float vals[4];
+                for (int k = 0; k < 4; ++k) {
+                    vals[k] = std::strtof(cs, &ce);
+                    if (ce == cs) { parsed = false; break; }
+                    cs = ce;
+                    if (k < 3) {
+                        if (*cs != ',') { parsed = false; break; }
+                        ++cs;
+                    }
+                }
+                if (parsed && *cs != '\0') parsed = false;
+                if (parsed) { cx = vals[0]; cy = vals[1]; cw = vals[2]; chh = vals[3]; }
+                if (parsed && cw > 0 && chh > 0 && l.tex_w > 0 && l.tex_h > 0) {
                     l.u0 = (float)cx / l.tex_w;      l.v0 = (float)cy / l.tex_h;
                     l.u1 = (float)(cx + cw) / l.tex_w; l.v1 = (float)(cy + chh) / l.tex_h;
                     l.w = (float)cw;

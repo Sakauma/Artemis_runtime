@@ -61,6 +61,12 @@ struct Layer {
     // [lyprop clip] seen before the image decoded (format without a
     // peekable header): applied when the texture lands.
     std::string pending_clip;
+    // [lyprop clickablethreshold] — hit testing samples the image alpha; a
+    // coarse grid built at upload keeps that possible without reading back
+    // the GPU texture (0 = rect-only, the old behaviour).
+    int clickable_threshold = 0;
+    std::vector<uint8_t> alpha_grid;   // 32x32, row-major
+    int alpha_grid_w = 0, alpha_grid_h = 0;
     float ax = 0, ay = 0;      // anchor point within the image
     float sx = 1.0f, sy = 1.0f; // xscale/yscale (lyprop percent / 100), pivot = anchor
     float rotate = 0;          // clockwise degrees in the y-down stage
@@ -222,6 +228,12 @@ public:
     // [lyc width= height= color=] without a file: a solid-colour bitmap layer.
     // `argb` is 0xAARRGGBB (the caller flattens 6-digit colours to FF alpha).
     bool LoadSolidImage(const std::string &id, int w, int h, uint32_t argb);
+    // [lyc mask=…] — load the image and multiply its alpha by the mask's
+    // (nearest-sampled if the sizes differ). The original attaches the mask to
+    // the layer; combining at upload gives the same pixels for a static mask
+    // and keeps the draw path unchanged.
+    bool LoadImageMasked(const std::string &id, const std::string &file,
+                         const std::string &mask_file);
     // [lyc] anchors a fresh layer at the centre of its bitmap (the original
     // calls SetAnchor(width*0.5, height*0.5) right after attaching the image).
     bool SetLayerAnchorCenter(const std::string &id);
