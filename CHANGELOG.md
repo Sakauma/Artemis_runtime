@@ -200,6 +200,12 @@ All notable changes to this project are recorded here. The format follows
   - control skip is restored: `[keyconfig role=14]` keys are polled and
     holding one publishes `s.status.controlskip` and fires
     `setoncontrolskipin/out` through the framework's event filter (Ctrl-skip).
+- More scripting-audit details: `[savess]` appends `.png` only to an
+  extensionless name and reads its size with atoi; a layer `[video]` probes
+  `file`→`.mja`→`.ogv`; `[var system=get_message_tags]` exposes the message
+  layer's font attributes as the `font,key,value,…` entry the framework
+  parses; and the first `[chgmsg]` selection of a layer resets its font state
+  to the fontdefault values (a recreated layer resets again).
 - The engine's real tag table has **149 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser. The
