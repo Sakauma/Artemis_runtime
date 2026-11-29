@@ -56,6 +56,11 @@ bool LuaEngine::TagAudio(const std::string &tag, TagAttrs &m) {
                                   : bgm;
             sounds_->Play(channel, ResolvePackPath(m.at("file")),
                            loop, gain, time, now, op == "sxfade");
+            // A play tag may carry `pan` as well (0x1400e26a7 / 0x1400e3861):
+            // the original sets it right after the volume.
+            const auto pan = m.find("pan");
+            if (pan != m.end() && !pan->second.empty())
+                sounds_->Pan(channel, std::atoi(pan->second.c_str()), 0, now);
         }
         return true;
     }

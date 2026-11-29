@@ -111,9 +111,10 @@ public:
         return it != playing_.end() && it->second;
     }
     void SetVolume(const std::string &, int gain) override { last_gain = gain; }
-    void SetPan(const std::string &, int) override {}
+    void SetPan(const std::string &, int pan) override { last_pan = pan; }
     int last_gain = -1;   // last gain handed to the backend
     bool last_loop = false;   // loop flag handed to the backend
+    int last_pan = 0;         // last pan handed to the backend
     std::vector<std::string> played_files;   // every file the backend was asked for
 
 private:
@@ -445,6 +446,23 @@ int main() {
         Check(au.DispatchTag("seplay", {{"id", "7"}, {"file", ":se/z.ogg"}}, false),
               "seplay without loop");
         Check(!out.last_loop, "SE defaults to one-shot");
+    }
+
+    // ---- play tags carry pan (splay/sxfade/seplay) ----------------------
+    {
+        SilentAudio out;
+        artc::AudioChannels snd(out);
+        artc::LuaEngine au;
+        Check(au.Init(&packs, ini, "windows", 1280, 720, nullptr, &out, &snd),
+              "lua init for play pan");
+        Check(au.DispatchTag("splay", {{"file", ":bgm/p.ogg"}, {"pan", "300"}}, false),
+              "splay with pan");
+        Check(out.last_pan == 300, "the play branch applies pan (got " +
+                                       std::to_string(out.last_pan) + ")");
+        Check(au.DispatchTag("seplay", {{"id", "4"}, {"file", ":se/q.ogg"},
+                                        {"pan", "-250"}}, false),
+              "seplay with pan");
+        Check(out.last_pan == -250, "SE play applies pan");
     }
 
     // ---- command-skip: status variable and setoncommandskipin/out -------
