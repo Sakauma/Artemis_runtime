@@ -73,6 +73,11 @@ All notable changes to this project are recorded here. The format follows
   longer share one rule set (the framework alternates between them), and a
   deleted layer takes its rules with it. `compositor_regressions` gained a
   per-layer rule test.
+- `print` now handles overflow the way the original does: it publishes
+  `s.overflowed`, and when the font's `overflow` flag is off it pages by
+  queueing `@` (click), `rp` (clear) and a print of the remaining text; a
+  fragment that cannot fit one line is dropped with a log. The reference title
+  sets `overflow=1` everywhere, so its frames are unchanged.
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
