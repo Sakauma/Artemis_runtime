@@ -1032,6 +1032,40 @@ int main() {
               "filter code 1 skips the handler and stops the frame's key dispatch");
     }
 
+    // ---- setonpush auto-repeat: repeat face fires on held-key pulses ------
+    // Windows sends repeated WM_KEYDOWNs while a key is held; the host now
+    // forwards them. The default face ignores a repeat (Decide is a down
+    // edge), the keyrepeat face fires once per pulse (input table vtable+0x18).
+    {
+        artc::LuaEngine rp;
+        Check(rp.Init(&packs, ini, "windows", 1280, 720), "lua init for push repeat");
+        Check(rp.DoString("da=0; ra=0; function defA() da=da+1 end;"
+                          "function repA() ra=ra+1 end", "repeat-handlers"),
+              "define repeat handlers");
+        Check(rp.DispatchTag("setonpush", {{"key", "7"}, {"function", "defA"}}, false),
+              "register the default face");
+        Check(rp.DispatchTag("setonpush", {{"key", "8"}, {"keyrepeat", "1"},
+                                           {"function", "repA"}}, false),
+              "register the keyrepeat face");
+        rp.PushKeyDown(7);
+        rp.PushKeyDown(8);
+        rp.RunEnterFrame();
+        rp.EndFrame();
+        Check(rp.DoString("assert(da==1 and ra==1, 'd='..da..' r='..ra)", "repeat-press"),
+              "the first press fires both faces once");
+        // Held-key pulses arrive without a key-up, exactly like the OS repeat.
+        rp.PushKeyDown(7);
+        rp.PushKeyDown(8);
+        rp.RunEnterFrame();
+        rp.EndFrame();
+        Check(rp.DoString("assert(da==1 and ra==2, 'd='..da..' r='..ra)", "repeat-held"),
+              "a repeat pulse fires only the keyrepeat face");
+        rp.PushKeyUp(7);
+        rp.PushKeyUp(8);
+        rp.RunEnterFrame();
+        rp.EndFrame();
+    }
+
     // ---- setoncontrolskipin: filter gets the registered attrs, code 1 wins -
     // keyevent.lua:21-22 returns 1 for both control-skip names, so the
     // registered label="last" handler must never run (init.lua:346-347).

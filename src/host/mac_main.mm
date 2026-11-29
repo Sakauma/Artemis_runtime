@@ -548,6 +548,10 @@ struct Engine {
         artc::LuaEngine &lua = ctx->lua();
         artc::AsbRunner &runner = ctx->runner();
         if (runner.Loaded() && !runner.Halted() && !lua.IsWaiting()) {
+            // Four instructions per frame is the port's pacing baseline. The
+            // original instead runs until a wait state (0x1400c083c loop);
+            // switching was measured to change both reference frame hashes,
+            // so it is a deliberate re-baseline decision, not a silent fix.
             for (int i = 0; i < 4 && runner.Loaded() && !runner.Halted(); ++i) {
                 runner.ExecuteLine(lua);
                 DrainQueued();
@@ -1068,10 +1072,13 @@ static bool SaveFrameSnapshot() {
 }
 
 - (void)keyDown:(NSEvent *)event {
-    // Cmd chords belong to the menu bar (Cmd+Q, Ctrl+Cmd+F); the engine tracks
-    // key edges itself, so auto-repeat must not look like a new press.
+    // Cmd chords belong to the menu bar (Cmd+Q, Ctrl+Cmd+F).
     if (event.modifierFlags & NSEventModifierFlagCommand) return;
-    if (event.isARepeat) return;
+    // Auto-repeat is forwarded, not dropped: the original receives Windows
+    // key-repeat WM_KEYDOWNs, and the engine's keyrepeat face (setonpush
+    // keyrepeat=…, input table vtable+0x18) dispatches on them while the
+    // default face ignores them (Decide is a down-edge). Dropping repeats made
+    // held keys fire once instead of repeating.
     // F11 toggles full screen (the framework does not bind VK_F11, F12 is its
     // own minimize key), so a galgame-style full-screen toggle is free here.
     if (event.keyCode == 103) { [self.window toggleFullScreen:nil]; return; }
