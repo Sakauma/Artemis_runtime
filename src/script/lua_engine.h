@@ -24,6 +24,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -154,14 +155,22 @@ public:
         bool has_handler = false;
         bool enabled = true;       // latest mode tag (init/enable → true)
         uint64_t mode_seq = 0;     // registration order of that mode tag
+        // Registration tag name: "lyevent" for the modern API, or
+        // "setonclick"/"setonrollover"/… for the legacy seton* API. The
+        // original dispatcher (0x1400c6640) hands exactly this name to the
+        // Lua event filter (it reads it from the stored slot, +8).
+        std::string tag_name = "lyevent";
     };
     void StoreLyevent(const std::string &id,
-                      const std::vector<std::pair<std::string, std::string>> &attrs) {
-        std::string ty = "click";
+                      const std::vector<std::pair<std::string, std::string>> &attrs,
+                      const char *forced_type = nullptr,
+                      const char *tag_name = nullptr,
+                      bool force_handler = false) {
+        std::string ty = forced_type ? forced_type : "click";
         bool handler = false;
         const std::string *mode = nullptr;
         for (const auto &kv : attrs) {
-            if (kv.first == "type") ty = kv.second;
+            if (kv.first == "type") { if (!forced_type) ty = kv.second; }
             else if (kv.first == "mode") mode = &kv.second;
             else if (kv.first == "function" || kv.first == "click" ||
                      kv.first == "over" || kv.first == "out" ||
@@ -169,8 +178,9 @@ public:
                 handler = true;
         }
         auto &e = lyevents_[id][ty];
-        if (handler || !e.has_handler) e.attrs = attrs;
-        e.has_handler = e.has_handler || handler;
+        if (handler || force_handler || !e.has_handler) e.attrs = attrs;
+        e.has_handler = e.has_handler || handler || force_handler;
+        e.tag_name = tag_name && *tag_name ? tag_name : "lyevent";
         if (mode) {
             e.enabled = *mode != "disable";
             e.mode_seq = ++lyevent_seq_;
@@ -241,6 +251,10 @@ public:
     // id hierarchy. With out==null only reports existence.
     bool FindLayerEvent(const std::string &id, const std::string &type,
                         std::vector<std::pair<std::string, std::string>> *out) const;
+    // Same, plus the registration tag name for the Lua event filter.
+    bool FindLayerEvent(const std::string &id, const std::string &type,
+                        std::vector<std::pair<std::string, std::string>> *out,
+                        std::string *tag_name) const;
 
     // Click-wait gating: wait tags pause the native runner until a tap.
     void SetWaiting(bool w);
@@ -349,6 +363,8 @@ private:
     bool TagDebugRaw(lua_State *L);
     // [debugprint level= data=] — debug-channel log line (0x1400c8c50).
     bool TagDebugPrint(const std::string &tag, TagAttrs &m);
+    // [httpget]/[httppost] — one handler, method by tag name (0x1400ea700).
+    bool TagHttp(const std::string &tag, TagAttrs &m);
     // input / auto-mode / event registries (lua_tags_input.cpp)
     bool TagAutoMode(const std::string &tag, TagAttrs &m);
     bool TagExecAutoMode(const std::string &tag, TagAttrs &m);
@@ -466,12 +482,21 @@ private:
     void DispatchFrameInput();
     void DispatchClick(float x, float y, bool allow_fallback);
     void AdvanceByInput();
+    // Drain completed [httpget]/[httppost] responses and the cancel flag.
+    void DrainHttp();
     void SetAutoMode(bool enabled);
     void FireNamedEvent(const std::string &key);
+    // Runs one registered seton* event exactly like the original dispatcher
+    // 0x1400c6640 does after the filter: `function` → calllua callback,
+    // otherwise `file`/`label` → jump (handler="jump") or call. Returns true
+    // when the event named a handler (so trigger sites can report "consumed").
+    bool DispatchSetonAttrs(
+        const std::vector<std::pair<std::string, std::string>> &attrs);
     // Engine → script events go through the framework's event filter first
     // (kind = the seton* tag name), then the registered handler.
-    void FireTagEvent(const char *kind, const char *native_key,
-                      const std::vector<std::pair<std::string, std::string>> &attrs);
+    void FireTagEvent(
+        const char *kind,
+        const std::vector<std::pair<std::string, std::string>> &attrs);
     // Command-skip state: publishes s.status.commandskip and fires
     // [setoncommandskipin]/[deloncommandskipin] on an actual transition.
     void SetCommandSkip(bool on);
@@ -501,7 +526,10 @@ private:
     static int l_getScriptBlock(lua_State *L);
     static int l_lyevent(lua_State *L);
     bool PushGlobalFn(const std::string &fn, bool quiet);
-    void FireOnPush(int key);   // press dispatch → registered setonpush handler
+    // Press dispatch → registered setonpush handler. Returns true when the
+    // key had a registration (the original then stops this frame's input
+    // dispatch — a consumed setonpush must not also drive the click path).
+    bool FireOnPush(int key);
     static int l_debug(lua_State *L);
     static int l_debugSkip(lua_State *L);
     static int l_now(lua_State *L);
@@ -598,9 +626,50 @@ private:
     void SliderDragTo(const std::string &id, float x, float y);
     bool SliderHit(float x, float y, std::string *id) const;
     bool CallIntFunction(const std::string &fn, int value, bool quiet);
+public:
+    // HTTP transport for [httpget]/[httppost]: the host performs the request
+    // asynchronously and calls back with the status code and body.
+    struct HttpRequest {
+        bool post = false;
+        std::string url;
+        std::vector<std::pair<std::string, std::string>> headers;
+        std::vector<std::pair<std::string, std::string>> fields;   // key<N>/value<N>
+        std::vector<std::pair<std::string, std::string>> files;    // file<N> (name → path)
+        std::string code_var, data_var;
+    };
+    struct HttpResult {
+        int code = -2;
+        std::string data;
+    };
+    struct HttpPending { uint64_t id = 0; HttpResult result; };
+    void SetHttpHandler(
+        std::function<void(const HttpRequest &, std::function<void(HttpResult)>)> handler) {
+        http_handler_ = std::move(handler);
+    }
+
+private:
     std::map<std::string, std::map<std::string, std::string>> onsoundfinish_;
-    std::map<int, std::map<std::string, std::string>> windowbutton_events_;
+    // One in-flight request (the original actor has a single socket slot).
+    std::function<void(const HttpRequest &, std::function<void(HttpResult)>)> http_handler_;
+    std::mutex http_mutex_;
+    std::vector<HttpPending> http_ready_;
+    uint64_t http_serial_ = 0, http_inflight_ = 0;
+    std::string http_code_var_, http_data_var_;   // result variable names
+    std::map<int, std::vector<std::pair<std::string, std::string>>>
+        windowbutton_events_;
+    // [setonwindowbutton] without `button` goes to the original's default slot
+    // (ctx+0x3c80) and handles every button the per-button map has no entry
+    // for (0x1400c278b-0x1400c27a4).
+    std::vector<std::pair<std::string, std::string>> windowbutton_default_;
+    bool windowbutton_has_default_ = false;
     std::set<std::string> soundfinish_seen_;   // channel observed playing
+    // [setonvideofinish id=…] — the original attaches the event to the layer's
+    // video sub-object (vtable+0x28); we keep it per video instance id and fire
+    // it when that instance reaches EOF (the original trigger site was not
+    // located, see notes/audit-seton.md §4.15).
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>>
+        videofinish_events_;
+
     // A [trans] tag began a transition; its following wait gates on animation.
     bool transition_wait_ = false;
     // audio backend (splay/seplay/voplay) — non-owning (EngineContext owns)

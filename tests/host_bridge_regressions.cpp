@@ -514,6 +514,96 @@ int main() {
         Check(dbg.DispatchTag("debugprint", {}, false), "debugprint without attributes");
     }
 
+    // ---- httpget/httppost: async request, wait state, named results ------
+    // 0x1400ea700 only starts the request and parks the interpreter; the
+    // result goes to varname_code/varname_data, one request at a time.
+    {
+        artc::LuaEngine h;
+        Check(h.Init(&packs, ini, "windows", 1280, 720), "lua init for http");
+        int calls = 0;
+        bool saw_post = false, saw_header = false, saw_field = false;
+        h.SetHttpHandler([&](const artc::LuaEngine::HttpRequest &req,
+                             std::function<void(artc::LuaEngine::HttpResult)> done) {
+            ++calls;
+            saw_post = req.post;
+            for (const auto &kv : req.headers)
+                if (kv.first == "X-Test" && kv.second == "1") saw_header = true;
+            for (const auto &kv : req.fields)
+                if (kv.first == "k" && kv.second == "v") saw_field = true;
+            artc::LuaEngine::HttpResult r;
+            r.code = 200;
+            r.data = "body";
+            done(r);
+        });
+        Check(h.DispatchTag("httpget", {{"url", "http://example/x"},
+                                        {"header_key0", "X-Test"}, {"header_value0", "1"},
+                                        {"varname_code", "t.code"},
+                                        {"varname_data", "t.data"}}, false),
+              "httpget dispatches");
+        Check(h.IsWaiting(), "an in-flight request suspends the script");
+        h.RunEnterFrame();
+        Check(!h.IsWaiting(), "the completed request resumes the script");
+        Check(calls == 1 && !saw_post && saw_header, "the host saw the GET with its header");
+        Check(h.DoString("assert(e:var('t.code') == '200' and e:var('t.data') == 'body', "
+                         "'c=' .. tostring(e:var('t.code')))", "http-vars"),
+              "results are written to the named variables");
+        Check(h.DispatchTag("httppost", {{"url", "http://example/y"},
+                                         {"key0", "k"}, {"value0", "v"},
+                                         {"varname_code", "t.pcode"}}, false),
+              "httppost dispatches");
+        h.RunEnterFrame();
+        Check(saw_post && saw_field, "the host saw the POST form field");
+        Check(h.DoString("assert(e:var('t.pcode') == '200', 'c=' .. tostring(e:var('t.pcode')))",
+                          "http-post-code"), "the POST result is written");
+        // Missing header value is a script error: no request, no wait.
+        const int before = calls;
+        Check(h.DispatchTag("httpget", {{"url", "http://example/z"},
+                                        {"header_key0", "X-Bad"}}, false),
+              "malformed header still handled");
+        Check(calls == before && !h.IsWaiting(), "a malformed header is not sent");
+        // Cancel: the request ends without writing results.
+        artc::LuaEngine hc;
+        Check(hc.Init(&packs, ini, "windows", 1280, 720), "lua init for http cancel");
+        int cancel_calls = 0;
+        hc.SetHttpHandler([&](const artc::LuaEngine::HttpRequest &,
+                              std::function<void(artc::LuaEngine::HttpResult)>) {
+            ++cancel_calls;   // never completes
+        });
+        Check(hc.DispatchTag("httpget", {{"url", "http://example/slow"},
+                                         {"varname_code", "t.code"}}, false),
+              "slow httpget dispatches");
+        Check(hc.DoString("e:tag{'var', name='s.http.cancel', data='1'}", "http-cancel-flag"),
+              "set s.http.cancel");
+        hc.RunEnterFrame();
+        Check(!hc.IsWaiting(), "the cancel flag releases the wait");
+        Check(hc.DoString("assert(e:var('t.code') ~= '200', 'c=' .. tostring(e:var('t.code')))",
+                          "http-cancel-no-result"), "a cancelled request writes no result");
+        // A second request while one is in flight is silently dropped.
+        artc::LuaEngine h2;
+        Check(h2.Init(&packs, ini, "windows", 1280, 720), "lua init for http in-flight");
+        int inflight_calls = 0;
+        h2.SetHttpHandler([&](const artc::LuaEngine::HttpRequest &,
+                              std::function<void(artc::LuaEngine::HttpResult)>) {
+            ++inflight_calls;   // never completes
+        });
+        Check(h2.DispatchTag("httpget", {{"url", "http://example/a"}}, false), "first request");
+        Check(h2.DispatchTag("httpget", {{"url", "http://example/b"}}, false), "second request");
+        Check(inflight_calls == 1, "only one request may be in flight");
+        // No host transport: report the original's -2 failure instead of hanging.
+        artc::LuaEngine hn;
+        Check(hn.Init(&packs, ini, "windows", 1280, 720), "lua init for http without host");
+        Check(hn.DispatchTag("httpget", {{"url", "http://example/n"},
+                                         {"varname_code", "t.code"},
+                                         {"varname_data", "t.data"}}, false),
+              "httpget without a host dispatches");
+        hn.RunEnterFrame();
+        Check(!hn.IsWaiting(), "the fallback failure releases the wait");
+        Check(hn.DoString("assert(e:var('t.code') == '-2' and "
+                          "string.find(e:var('t.data'), '通信', 1, true), "
+                          "'c=' .. tostring(e:var('t.code')))", "http-nohost"),
+              "without a host the original -2 failure is reported");
+    }
+
     // ---- os.execute() is the "shell exists" probe -----------------------
     {
         artc::LuaEngine se;

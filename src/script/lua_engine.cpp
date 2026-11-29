@@ -789,6 +789,7 @@ bool LuaEngine::RunEnterFrame() {
             if (tw.delete_layer) DispatchTag("lydel", {{"id", tw.id}}, false);
         }
     }
+    DrainHttp();
     if (sounds_) sounds_->Update(NowMs());
     PollControlSkip();
     UpdateMouseAutohide();
@@ -1565,6 +1566,12 @@ int LuaEngine::l_lyevent(lua_State *L) {
 // When `out` is null, only reports existence (`registered` hit-test).
 bool LuaEngine::FindLayerEvent(const std::string &id, const std::string &type,
                                std::vector<std::pair<std::string, std::string>> *out) const {
+    return FindLayerEvent(id, type, out, nullptr);
+}
+
+bool LuaEngine::FindLayerEvent(const std::string &id, const std::string &type,
+                               std::vector<std::pair<std::string, std::string>> *out,
+                               std::string *tag_name) const {
     std::string owner;
     const LyeventEntry *entry = nullptr;
     std::string cur = id;
@@ -1600,6 +1607,7 @@ bool LuaEngine::FindLayerEvent(const std::string &id, const std::string &type,
     }
     if (!enabled) return false;
     if (out) *out = entry->attrs;
+    if (tag_name) *tag_name = entry->tag_name;
     return true;
 }
 
@@ -1657,10 +1665,15 @@ void LuaEngine::DispatchFrameInput() {
     for (int key=2;key<InputState::Count;++key) {
         const auto it=onpush_.find(key);
         if (it==onpush_.end()) continue;
+        // keyrepeat truthiness is "present and not the one-byte string 0"
+        // (0x1400dfa2f-0x1400dfa52) — "" or "true" repeats, only "0" does not.
         bool repeat=false;
-        for(const auto& kv:it->second) if(kv.first=="keyrepeat") repeat=kv.second=="1";
-        if (input_.Query(key,InputState::Decide) || (repeat && input_.Query(key,InputState::Push)))
-            FireOnPush(key);
+        for(const auto& kv:it->second) if(kv.first=="keyrepeat") repeat=kv.second!="0";
+        if (!(input_.Query(key,InputState::Decide) || (repeat && input_.Query(key,InputState::Push))))
+            continue;
+        // A consumed setonpush stops this frame's remaining key dispatch
+        // (0x1400c0d11 / 0x1400c0dbe → 0x1400c228c).
+        if (FireOnPush(key)) break;
     }
     const auto role=key_roles_.find(0);
     if(role!=key_roles_.end()) {
@@ -1857,19 +1870,20 @@ void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
 }
 
 // Key press → registered setonpush handler (framework click routing).
-void LuaEngine::FireOnPush(int key) {
+// The original iterates the per-key map in the main loop and a dispatched
+// key stops the rest of that frame's input handling (0x1400c0d11 →
+// 0x1400c228c), so the return value tells DispatchFrameInput to break.
+bool LuaEngine::FireOnPush(int key) {
     const auto it = onpush_.find(key);
-    if (it == onpush_.end()) return;
+    if (it == onpush_.end()) return false;
     const auto attrs = it->second;   // copy: handler may re-enter
-    if (!FilterEvent("setonpush", attrs)) return;
+    // A filter veto counts as "handled" (code 1) in the original: the event
+    // is not dispatched but the key is still consumed.
+    if (!FilterEvent("setonpush", attrs)) return true;
     const uint64_t event=script_runner_ ? script_runner_->BeginEvent(*this) : 0;
-    for (const auto &kv : attrs)
-        if (kv.first == "function" && !kv.second.empty()) {
-            Log(kLogInfo, "onpush: key=" + std::to_string(key) + " -> " + kv.second);
-            CallEvent(kv.second, attrs, false);
-            break;
-        }
+    DispatchSetonAttrs(attrs);
     if (script_runner_) script_runner_->EndEvent(event);
+    return true;
 }
 
 // ---- draggable layers (framework slider pins) ----
@@ -2116,29 +2130,56 @@ void LuaEngine::SetAutoMode(bool enabled) {
     auto_timer_.Reset();
     const auto it = auto_events_.find(enabled ? "onautomodein" : "onautomodeout");
     if (it == auto_events_.end()) return;
-    const auto attrs = it->second; // callback can unregister itself
-    std::map<std::string, std::string> values(attrs.begin(), attrs.end());
-    const auto token = script_runner_ ? script_runner_->BeginEvent(*this) : 0;
-    if (!values["function"].empty()) CallEvent(values["function"], attrs, false);
-    else if (!values["file"].empty()) DispatchTag(values["handler"] == "jump" ? "jump" : "call", attrs);
-    if (script_runner_) script_runner_->EndEvent(token);
+    // The original always runs this through 0x1400c6640, so the framework's
+    // event filter sees setonautomodein/out before the handler (audit-seton
+    // §4.8 difference 1).
+    FireTagEvent(enabled ? "setonautomodein" : "setonautomodeout", it->second);
 }
 
-void LuaEngine::FireTagEvent(const char *kind, const char *native_key,
-                             const std::vector<std::pair<std::string, std::string>> &attrs) {
+// One registered seton* event, after the filter: `function` → calllua
+// callback; otherwise file/label → jump (handler="jump") or call. Mirrors the
+// dispatcher tail 0x1400c6707-0x1400c6ce6.
+bool LuaEngine::DispatchSetonAttrs(
+    const std::vector<std::pair<std::string, std::string>> &attrs) {
+    std::string fn, file, handler;
+    for (const auto &kv : attrs) {
+        if (kv.first == "function") fn = kv.second;
+        else if (kv.first == "file") file = kv.second;
+        else if (kv.first == "handler") handler = kv.second;
+    }
+    if (!fn.empty()) {
+        CallEvent(fn, attrs, false);
+        return true;
+    }
+    if (!file.empty()) {
+        DispatchTag(handler == "jump" ? "jump" : "call", attrs, false);
+        return true;
+    }
+    return false;
+}
+
+void LuaEngine::FireTagEvent(
+    const char *kind,
+    const std::vector<std::pair<std::string, std::string>> &attrs) {
     // The framework's event filter may claim the event (its
     // setoncontrolskipin handler sets flg.skip and returns 1); otherwise the
     // handler registered by [seton…] runs.
     if (!FilterEvent(kind, attrs)) return;
-    FireNamedEvent(native_key);
+    DispatchSetonAttrs(attrs);
 }
 
 void LuaEngine::SetCommandSkip(bool on) {
+    // ctx+0x48 ("skip is allowed") gates turning command skip on; the event
+    // is swallowed before the status write (0x1400b7ded-0x1400b7df6).
+    if (on && !skip_allowed_) return;
     const bool was = sysvals_["status.commandskip"] == "1";
     sysvals_["status.commandskip"] = on ? "1" : "0";
     if (was == on) return;
+    const std::string key = on ? "oncommandskipin" : "oncommandskipout";
+    const auto it = named_events_.find(key);
+    static const std::vector<std::pair<std::string, std::string>> kEmpty;
     FireTagEvent(on ? "setoncommandskipin" : "setoncommandskipout",
-                 on ? "oncommandskipin" : "oncommandskipout", {});
+                 it == named_events_.end() ? kEmpty : it->second);
 }
 
 void LuaEngine::PollControlSkip() {
@@ -2148,25 +2189,27 @@ void LuaEngine::PollControlSkip() {
         for (int key : role->second)
             if (input_.Query(key, InputState::Down)) { held = true; break; }
     if (held == control_skip_) return;
+    // Same ctx+0x48 gate as command skip (0x1400b7ebd): control skip cannot
+    // engage while `skip allow=0` forbids skipping.
+    if (held && !skip_allowed_) return;
     control_skip_ = held;
     sysvals_["status.controlskip"] = held ? "1" : "0";
-    const int key = (!held || role == key_roles_.end() || role->second.empty())
-                        ? 0 : *role->second.begin();
-    std::vector<std::pair<std::string, std::string>> attrs{
-        {"key", std::to_string(key)}};
+    // The filter receives the *registered* attrs (init.lua registers
+    // label="last"), not a synthesized {key}: the original walks slot+0x28
+    // (0x14012ba96). audit-seton §4.10 difference 1.
+    const std::string key = held ? "oncontrolskipin" : "oncontrolskipout";
+    const auto it = named_events_.find(key);
+    static const std::vector<std::pair<std::string, std::string>> kEmpty;
     FireTagEvent(held ? "setoncontrolskipin" : "setoncontrolskipout",
-                 held ? "oncontrolskipin" : "oncontrolskipout", attrs);
+                 it == named_events_.end() ? kEmpty : it->second);
 }
 
 void LuaEngine::FireNamedEvent(const std::string &key) {
     const auto it = named_events_.find(key);
     if (it == named_events_.end()) return;
     const auto attrs = it->second; // callback can unregister itself
-    std::map<std::string, std::string> values(attrs.begin(), attrs.end());
     const auto token = script_runner_ ? script_runner_->BeginEvent(*this) : 0;
-    if (!values["function"].empty()) CallEvent(values["function"], attrs, false);
-    else if (!values["file"].empty())
-        DispatchTag(values["handler"] == "jump" ? "jump" : "call", attrs);
+    DispatchSetonAttrs(attrs);
     if (script_runner_) script_runner_->EndEvent(token);
 }
 
@@ -2213,6 +2256,11 @@ LuaEngine::WaitState LuaEngine::SuspendWait() {
                     se_wait_, transition_wait_, wait_se_key_, video_wait_, wait_until_, auto_timer_.Elapsed(NowMs())};
     waiting_ = timed_wait_ = se_wait_ = transition_wait_ = click_wait_announced_ = false;
     video_wait_.clear();
+    if (http_inflight_) {
+        http_inflight_ = 0;
+        std::lock_guard<std::mutex> lock(http_mutex_);
+        http_ready_.clear();
+    }
     auto_timer_.Reset();
     return state;
 }
@@ -2245,6 +2293,7 @@ bool LuaEngine::IsWaiting() {
     // uses HasWaitState for its terminal boundary, so this cannot hide the
     // restored wait once StartDebugSkip's target has been reached.
     if (script_runner_ && script_runner_->DebugSkipActive()) return false;
+    if (http_inflight_) return true;
     if(!video_wait_.empty()) {
         if(videos_.count(video_wait_)) return true;
         // SetWaiting(false) announces onClickWaitOut first; video_wait_ must
@@ -2292,7 +2341,18 @@ bool LuaEngine::IsWaiting() {
 void LuaEngine::UpdateVideos() {
     for(auto it=videos_.begin();it!=videos_.end();) {
         it->second->Update(NowMs());
-        if(!it->second->Active()) it=videos_.erase(it); else ++it;
+        if(it->second->Active()) { ++it; continue; }
+        // Natural EOF reaches the finish callback the original attaches to
+        // the layer's video sub-object (setonvideofinish, 0x1400dfd16); the
+        // event is dropped with the instance, like the sub-object is.
+        const auto fin = videofinish_events_.find(it->first);
+        if (fin != videofinish_events_.end()) {
+            const auto attrs = fin->second;
+            videofinish_events_.erase(fin);
+            Log(kLogInfo, "video: finished; firing setonvideofinish id='" + it->first + "'");
+            if (FilterEvent("setonvideofinish", attrs)) DispatchSetonAttrs(attrs);
+        }
+        it=videos_.erase(it);
     }
     // A finished (or skipped) full-screen movie must release the script wait.
     // Leaving video_wait_ set made DispatchClick swallow every later click as
@@ -2336,19 +2396,12 @@ void LuaEngine::PollSoundFinish() {
         it = onsoundfinish_.erase(it);
     }
     for (const auto &d : due) {
-        const auto &attrs = d.second;
-        std::vector<std::pair<std::string, std::string>> params(attrs.begin(), attrs.end());
-        const auto fn = attrs.find("function");
-        const auto call = attrs.find("call");
-        if (fn != attrs.end() && !fn->second.empty()) {
-            CallEvent(fn->second, params, true);
-        } else if (call != attrs.end() && !call->second.empty() && attrs.count("file")) {
-            // call=1 + file/label: run that ASB label (bgmsw.lua's handler).
-            const auto label = attrs.find("label");
-            DispatchTag("call", {{"file", attrs.at("file")},
-                                 {"label", label == attrs.end() ? std::string() : label->second}},
-                        false);
-        }
+        std::vector<std::pair<std::string, std::string>> params(d.second.begin(),
+                                                                d.second.end());
+        // All seton events pass the framework filter first; the registered
+        // attrs are the filter's parameter (0x1400c6640 → 0x14012ba40).
+        if (!FilterEvent("setonsoundfinish", params)) continue;
+        DispatchSetonAttrs(params);
     }
 }
 

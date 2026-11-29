@@ -9,6 +9,7 @@
 #include "script/lua_engine.h"
 #include "audio/audio_channels.h"
 #include "log/logger.h"
+#include "render/compositor.h"
 #include <cstdlib>
 #include <sstream>
 #include <string>
@@ -206,39 +207,103 @@ bool LuaEngine::TagSoundFinish(const std::string &tag, TagAttrs &m) {
 bool LuaEngine::TagSetOnPush(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
     const auto &ks = m.find("key");
+    // The original atoi's a missing `key` to 0 and still stores the entry
+    // (0x1400dfab9-0x1400dfae6); key 0 simply never matches a press. Do not
+    // drop it — delonpush{key=0} must be able to remove it again.
     const int key = ks == m.end() ? 0 : std::atoi(ks->second.c_str());
-    if (key > 0) {
-        if (tag == "setonpush") {
-            onpush_[key] = {m.begin(), m.end()};
-        } else {
-            onpush_.erase(key);
-        }
+    if (tag == "setonpush") {
+        onpush_[key] = {m.begin(), m.end()};
+    } else {
+        onpush_.erase(key);
     }
     return true;
 }
 
 // Generic setonX/delonX registry (handler kinds without dedicated state).
 // Runs after the exact-name table so dedicated handlers (push /
-// soundfinish / automodein/out) keep their own paths; videofinish is
-// intentionally unhandled (no engine hook for it yet).
+// soundfinish / automodein/out) keep their own paths.
+//
+// The six layer events (setonclick … setondragout) are NOT a second registry:
+// the original installs them into the very same ILayer event slots that
+// [lyevent] writes (0x1400df54a → ILayer::SetEvent 0x1400a4a50, slot
+// +0x190+type*0x28), so the newest registration of either API wins. Mapping
+// them onto lyevents_ is what makes them fire at all — before this they were
+// stored in named_events_ and never dispatched (notes/audit-seton.md §4.1-4.6).
+namespace {
+const char *LayerSetonType(const std::string &key) {
+    if (key == "onclick") return "click";
+    if (key == "onrollover") return "rollover";
+    if (key == "onrollout") return "rollout";
+    if (key == "ondragin") return "dragin";
+    if (key == "ondrag") return "drag";
+    if (key == "ondragout") return "dragout";
+    return nullptr;
+}
+} // namespace
+
 bool LuaEngine::TagGenericSetOn(const std::string &tag, TagAttrs &m) {
     if (!(tag.rfind("seton", 0) == 0 || tag.rfind("delon", 0) == 0)) return false;
     const std::string key = tag.substr(3); // drop the set/del prefix
+    const bool set = tag.compare(0, 3, "set") == 0;
     // key keeps the "on": setonwindowbutton -> "onwindowbutton", the same
     // shape FireNamedEvent uses for onhidein/onhideout.
-    if (key == "onwindowbutton") {
-        // The original registers one event per window button through the
-        // `button` sub-key (0 close, 1 maximize/restore, 2 minimize).
-        const int button = m.count("button") ? std::atoi(m["button"].c_str()) : 0;
-        if (tag.compare(0, 3, "set") == 0)
-            windowbutton_events_[button] = {m.begin(), m.end()};
-        else
-            windowbutton_events_.erase(button);
+    if (const char *type = LayerSetonType(key)) {
+        // The original requires `id` to name an existing layer and returns
+        // silently otherwise (0x1400df3b7-0x1400df3fe); there is no fallback
+        // to a global event table.
+        if (!compositor_ || !m.count("id") || m["id"].empty()) return true;
+        const std::string id = m["id"];
+        if (!compositor_->GetLayerInfo(id).found) return true;
+        if (!set) {
+            const auto it = lyevents_.find(id);
+            if (it != lyevents_.end()) {
+                it->second.erase(type);
+                if (it->second.empty()) lyevents_.erase(it);
+            }
+            return true;
+        }
+        std::vector<std::pair<std::string, std::string>> attrs(m.begin(), m.end());
+        StoreLyevent(id, attrs, type);
         return true;
     }
-    if (key != "push" && key != "soundfinish" && key != "videofinish" &&
+    if (key == "onwindowbutton") {
+        // `button` present → the per-button map (ctx+0x3c70); absent → the
+        // default slot (ctx+0x3c80) that handles every button without an
+        // explicit entry (0x1400e0079-0x1400e0085, dispatch 0x1400c278b).
+        const auto button = m.find("button");
+        if (button == m.end()) {
+            if (set) {
+                windowbutton_default_ = std::vector<std::pair<std::string, std::string>>(m.begin(), m.end());
+                windowbutton_has_default_ = true;
+            } else {
+                windowbutton_default_.clear();
+                windowbutton_has_default_ = false;
+            }
+            return true;
+        }
+        const int b = std::atoi(button->second.c_str());
+        if (set) windowbutton_events_[b] = std::vector<std::pair<std::string, std::string>>(m.begin(), m.end());
+        else windowbutton_events_.erase(b);
+        return true;
+    }
+    if (key == "onvideofinish") {
+        // The original needs `id` to name a layer with a live video
+        // sub-object (0x1400dfbed/0x1400dfc47) and attaches the event to it
+        // (vtable+0x28, 0x1400dfd16). We key the event by video instance id;
+        // the trigger is the instance reaching EOF (see UpdateVideos).
+        if (!m.count("id") || m["id"].empty()) return true;
+        const std::string id = m["id"];
+        if (set) {
+            if (!videos_.count(id)) return true;
+            videofinish_events_[id] = {m.begin(), m.end()};
+        } else {
+            videofinish_events_.erase(id);
+        }
+        return true;
+    }
+    if (key != "push" && key != "soundfinish" &&
         key != "automodein" && key != "automodeout") {
-        if (tag.compare(0, 3, "set") == 0)
+        if (set)
             named_events_[key] = {m.begin(), m.end()};
         else
             named_events_.erase(key);
@@ -254,24 +319,14 @@ bool LuaEngine::NotifyWindowButton(int button) {
         if (avoid_windowbutton_ == 0) return true;
         if (avoid_windowbutton_ == 2) SetAvoid(false);
     }
+    // Per-button map first, then the default slot (0x1400c278b).
+    const std::vector<std::pair<std::string, std::string>> *attrs = nullptr;
     const auto it = windowbutton_events_.find(button);
-    if (it == windowbutton_events_.end()) return false;
-    const auto &attrs = it->second;
-    std::vector<std::pair<std::string, std::string>> params(attrs.begin(), attrs.end());
-    const auto fn = attrs.find("function");
-    if (fn != attrs.end() && !fn->second.empty()) {
-        CallEvent(fn->second, params, true);
-        return true;
-    }
-    const auto call = attrs.find("call");
-    if (call != attrs.end() && !call->second.empty() && attrs.count("file")) {
-        const auto label = attrs.find("label");
-        DispatchTag("call", {{"file", attrs.at("file")},
-                             {"label", label == attrs.end() ? std::string() : label->second}},
-                    false);
-        return true;
-    }
-    return false;
+    if (it != windowbutton_events_.end()) attrs = &it->second;
+    else if (windowbutton_has_default_) attrs = &windowbutton_default_;
+    if (!attrs) return false;
+    if (!FilterEvent("setonwindowbutton", *attrs)) return true;
+    return DispatchSetonAttrs(*attrs);
 }
 
 } // namespace artc

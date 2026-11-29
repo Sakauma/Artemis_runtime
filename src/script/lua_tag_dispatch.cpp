@@ -173,6 +173,8 @@ LuaEngine::TagTable() {
         // `ret 0` in this build, so a no-op is exactly the original behaviour;
         // uidel only removes a slider widget (we have none).
         {"debugprint", &LuaEngine::TagDebugPrint},
+        {"httpget", &LuaEngine::TagHttp},
+        {"httppost", &LuaEngine::TagHttp},
         {"lua", &LuaEngine::TagNoOp}, {"statusbar", &LuaEngine::TagNoOp},
         {"vibrate", &LuaEngine::TagNoOp}, {"purchase", &LuaEngine::TagNoOp},
         {"trophy", &LuaEngine::TagNoOp}, {"uidel", &LuaEngine::TagUiDel},

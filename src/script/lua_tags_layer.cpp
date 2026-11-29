@@ -497,7 +497,15 @@ bool LuaEngine::TagHide(const std::string &tag, TagAttrs &m) {
     const bool want_hidden = !allow;
     if (hidden_ != want_hidden) {
         hidden_ = want_hidden;
-        FireNamedEvent(want_hidden ? "onhidein" : "onhideout");
+        // hide events go through the event filter with their registered attrs
+        // (audit-seton §4.11 difference 2); the original fires hidein when the
+        // mode-5 transition starts and hideout when it ends — this port has no
+        // hide transition, so the state change is the whole transition.
+        const std::string key = want_hidden ? "onhidein" : "onhideout";
+        const auto it = named_events_.find(key);
+        static const std::vector<std::pair<std::string, std::string>> kEmpty;
+        FireTagEvent(want_hidden ? "setonhidein" : "setonhideout",
+                     it == named_events_.end() ? kEmpty : it->second);
     }
     return true;
 }
