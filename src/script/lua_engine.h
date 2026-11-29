@@ -791,6 +791,10 @@ private:
     float backlog_margin_[3] = {0, 0, 0};        // +0x398/+0x39c/+0x3a0
     void AppendBacklogPage(const TagAttrs &rp_attrs);  // rp page boundary
     void ResetBacklogView();                     // model 0x14011f400
+    // Draw the current page into the bound layer (the original's CBackLog is
+    // itself an ILayer that paints its CPage text objects; this port maps a
+    // page to the layer's text surface).
+    void RenderBacklogPage();
     static bool BacklogFlag(const std::string &value);  // != single "0"
     // [ime] session state: one at a time (a second [ime] replaces the first,
     // 0x1400d3dc8-0x1400d3ddb). state 4's entry backs the previous interpreter

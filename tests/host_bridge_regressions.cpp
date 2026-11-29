@@ -751,9 +751,14 @@ int main() {
         Check(bv.DoString("for i=1,3 do e:tag{'chgmsg', id='msg'};"
                           "e:tag{'print', data='V'..i}; e:tag{'rp'} end",
                           "backlog-viewer-pages"), "record three pages");
+        Check(bv.DispatchTag("lyc", {{"id", "blog2"}, {"width", "200"},
+                                      {"height", "120"}, {"color", "202020"}}, false),
+              "create the engine viewer layer");
         Check(bv.OpenBacklogViewer(), "open the viewer");
         Check(bv.BacklogViewerOpen() && bv.BacklogDisplayedMin() == 2,
               "the viewer opens on the last page");
+        Check(bv.BacklogPageAt(2) && bv.BacklogPageAt(2)->has_renderable,
+              "the current page is rendered into the bound layer");
         Check(bv.BacklogNavigate(false, true),
               "navigating next at the last page is a boundary");
         Check(!bv.BacklogViewerOpen(), "a boundary closes the viewer");
@@ -765,6 +770,8 @@ int main() {
         Check(bv.BacklogNavigate(true, false),
               "navigating back at the first page is a boundary");
         Check(!bv.BacklogViewerOpen(), "the first-page boundary also closes the viewer");
+        Check(!bv.BacklogPageAt(0) || !bv.BacklogPageAt(0)->has_renderable,
+              "closing the viewer releases the rendered page");
         Check(bv.OpenBacklogViewer(), "reopen for the next-page walk");
         Check(!bv.BacklogNavigate(true, false) && bv.BacklogDisplayedMin() == 1,
               "step back for the next-page walk");

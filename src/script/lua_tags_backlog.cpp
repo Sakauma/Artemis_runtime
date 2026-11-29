@@ -13,6 +13,7 @@
 #include "render/compositor.h"
 #include "log/logger.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 
@@ -208,6 +209,40 @@ void LuaEngine::ResetBacklogView() {
 // SetView (0x14011f210): the viewer opens on the LAST page; the original also
 // needs the per-page font record (+0x390 != 0), i.e. at least one recorded page
 // with includefont. displayed_max stays -1 (no other writer was found).
+// The original CBackLog is a CLayer/IDisplayObject: the viewer paints the
+// text objects attached to the displayed pages. The port cannot recreate the
+// C++ text-object graph, so it renders the current page's text into the named
+// layer (stage size/font from the page's recorded font attributes). Margins
+// are applied through the wrap width; the exact original layout algorithm is
+// not reproduced.
+void LuaEngine::RenderBacklogPage() {
+    if (!compositor_ || !backlog_bound_) return;
+    const auto info = compositor_->GetLayerInfo(backlog_layer_id_);
+    if (!info.found) return;
+    if (backlog_displayed_min_ < 0 ||
+        static_cast<size_t>(backlog_displayed_min_) >= backlog_pages_.size()) {
+        compositor_->SetText(backlog_layer_id_, "", 40, 0xffffff);
+        return;
+    }
+    BacklogPage &page = backlog_pages_[static_cast<size_t>(backlog_displayed_min_)];
+    float size = 40.0f;
+    uint32_t color = 0xffffff;
+    if (const auto it = page.font.find("size"); it != page.font.end()) {
+        const float parsed = std::strtof(it->second.c_str(), nullptr);
+        if (parsed > 0) size = parsed;
+    }
+    if (const auto it = page.font.find("color"); it != page.font.end()) {
+        const unsigned long parsed = std::strtoul(it->second.c_str(), nullptr, 16);
+        if (parsed <= 0xffffff) color = static_cast<uint32_t>(parsed);
+    }
+    float wrap = info.width > 1 ? info.width : 0;
+    // The three model margins (ctx+0xc0 +0x398/39c/3a0) narrow the text box.
+    const float side = std::max(0.0f, backlog_margin_[0] + backlog_margin_[2]);
+    wrap = wrap > side ? wrap - side : wrap;
+    compositor_->SetText(backlog_layer_id_, page.text, size, color, wrap, page.font);
+    page.has_renderable = true;
+}
+
 bool LuaEngine::OpenBacklogViewer() {
     // The mode-6 entry raises setonbacklogin even when there is no page to
     // show (0x1400c129a runs after the view setup, whose result is not
@@ -218,13 +253,17 @@ bool LuaEngine::OpenBacklogViewer() {
         backlog_displayed_min_ = static_cast<int>(backlog_pages_.size()) - 1;
         backlog_scroll_ = 0;
         backlog_pages_.back().has_renderable = true;
+        RenderBacklogPage();
     }
     NotifySetonEvent("setonbacklogin");
     return opened;
 }
 
 void LuaEngine::CloseBacklogViewer() {
+    const bool was_bound = backlog_bound_;
     ResetBacklogView();
+    if (was_bound && compositor_ && compositor_->GetLayerInfo(backlog_layer_id_).found)
+        compositor_->SetText(backlog_layer_id_, "", 40, 0xffffff);
     // The mode-6 exit runs the UI-slot dispatch 0x1400c646f after restoring the
     // previous mode.
     NotifySetonEvent("setonbacklogout");
@@ -250,6 +289,7 @@ bool LuaEngine::BacklogNavigate(bool back, bool next) {
     if (backlog_displayed_min_ >= 0 &&
         static_cast<size_t>(backlog_displayed_min_) < backlog_pages_.size())
         backlog_pages_[static_cast<size_t>(backlog_displayed_min_)].has_renderable = true;
+    RenderBacklogPage();
     return false;
 }
 
