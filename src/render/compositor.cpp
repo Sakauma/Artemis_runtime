@@ -936,8 +936,25 @@ void Compositor::AddTween(const std::string &id,
     else tw.to = ToF(pair);
     if (!from.empty()) { tw.from = ToF(from); tw.from_current = false; }
     else if (comma != std::string::npos) { tw.from = ToF(pair.substr(0, comma)); tw.from_current = false; }
-    if (collecting_tweens_) tween_set_.push_back(tw);
-    else QueueTween(tw, true);
+    // Completion action: `delete` (non-"0" removes the layer), a calllua
+    // handler with `function`, or a file/label jump.
+    const std::string del = get("delete");
+    tw.delete_layer = !del.empty() && del != "0";
+    tw.handler = get("handler");
+    tw.function = get("function");
+    tw.file = get("file");
+    tw.label = get("label");
+    if (collecting_tweens_) { tween_set_.push_back(tw); return; }
+    // The original never cancels a same-attribute tween (its handler has no
+    // stop call): scripts delete explicitly before restarting, and a
+    // "fade out, wait, fade in" pair relies on both being alive.
+    QueueTween(tw, false);
+    // The original writes `from` on every frame, including the delay window
+    // (0x1400ee5b0), so a delayed fade-in starts from its declared value.
+    if (!tw.from_current && tw.delay_ms > 0) {
+        for (auto &l : layers_)
+            if (l.id == tw.id) { ApplyParam(l, tw.param, tw.from); ++revision_; break; }
+    }
 }
 
 double Compositor::Tween::Duration() const {
@@ -963,6 +980,12 @@ void Compositor::QueueTween(Tween tw, bool replace) {
     // resolve its implicit start from the preceding segment's final value.
     tweens_.push_back(tw);
     ++revision_;
+}
+
+std::vector<Compositor::TweenCompletion> Compositor::TakeFinishedTweens() {
+    std::vector<TweenCompletion> out;
+    out.swap(finished_tweens_);
+    return out;
 }
 
 void Compositor::BeginTweenSet() {
@@ -1094,7 +1117,23 @@ bool Compositor::Update(double now_ms) {
         }
         ApplyParam(*target, tw.param, v);
         changed = true;
-        if (done) it = tweens_.erase(it); else ++it;
+        if (done) {
+            if (tw.delete_layer || !tw.handler.empty() || !tw.file.empty() ||
+                !tw.label.empty()) {
+                TweenCompletion done;
+                done.id = tw.id;
+                done.param = tw.param;
+                done.handler = tw.handler;
+                done.function = tw.function;
+                done.file = tw.file;
+                done.label = tw.label;
+                done.delete_layer = tw.delete_layer;
+                finished_tweens_.push_back(std::move(done));
+            }
+            it = tweens_.erase(it);
+        } else {
+            ++it;
+        }
     }
     if (trans_active_) {
         if (now_ms - trans_start_ms_ >= trans_time_ms_) trans_active_ = false;

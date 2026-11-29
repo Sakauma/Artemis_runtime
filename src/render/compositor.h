@@ -414,6 +414,13 @@ public:
     // Advance tweens/transition to `now_ms`; returns true when the picture
     // changed (the caller redraws). Call once per frame before Draw().
     bool Update(double now_ms);
+    // A finished tween's completion action, drained by the engine frame hook
+    // so it can run Lua-side (delete / handler=calllua / file-label jump).
+    struct TweenCompletion {
+        std::string id, param, handler, function, file, label;
+        bool delete_layer = false;
+    };
+    std::vector<TweenCompletion> TakeFinishedTweens();
     // All active animation time for host redraw gating, including infinity
     // for decorative loops that continue beneath the running script.
     double PendingAnimationMs(double now_ms) const;
@@ -518,6 +525,11 @@ private:
         bool started = false;
         int repeat = 0;          // extra traversals; -1 repeats indefinitely
         bool yoyo = false;       // alternate traversal direction
+        // Completion action (HENPRI.exe 0x1400dd02c–0x1400dd14a): `handler`
+        // (calllua + `function`), a `file`/`label` jump, and `delete` != "0"
+        // which removes the layer when the tween ends.
+        bool delete_layer = false;
+        std::string handler, function, file, label;
         double Duration() const;
         float FinalValue() const;
     };
@@ -563,6 +575,7 @@ private:
     bool indent_nest_ = false;
 
     std::vector<Tween> tweens_;
+    std::vector<TweenCompletion> finished_tweens_;
     bool collecting_tweens_ = false;
     std::vector<Tween> tween_set_;
     // [anime] frame animation state per layer.

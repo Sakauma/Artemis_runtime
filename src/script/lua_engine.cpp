@@ -743,6 +743,24 @@ void LuaEngine::EndFrame() {
 bool LuaEngine::RunEnterFrame() {
     ++frame_number_;
     advanced_this_frame_ = false;
+    // Tween completion actions (HENPRI.exe 0x1400dd02c–0x1400dd14a): the
+    // compositor queues finished tweens that carried `delete`, a calllua
+    // `handler`/`function`, or a `file`/`label` jump, and the engine runs them
+    // here — the only place with both Lua and the layer table.
+    if (compositor_) {
+        for (const auto &tw : compositor_->TakeFinishedTweens()) {
+            if (!tw.handler.empty()) {
+                std::vector<std::pair<std::string, std::string>> attrs{
+                    {"id", tw.id}, {"param", tw.param}};
+                if (!tw.function.empty()) attrs.push_back({"function", tw.function});
+                CallEvent(tw.handler == "calllua" ? tw.function : tw.handler, attrs,
+                          false);
+            } else if (!tw.file.empty() || !tw.label.empty()) {
+                DispatchTag("jump", {{"file", tw.file}, {"label", tw.label}}, false);
+            }
+            if (tw.delete_layer) DispatchTag("lydel", {{"id", tw.id}}, false);
+        }
+    }
     if (sounds_) sounds_->Update(NowMs());
     UpdateVideos();
     UpdateEmotes();

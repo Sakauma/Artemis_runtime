@@ -313,6 +313,48 @@ int main() {
               "unison answers an empty result without a network");
     }
 
+    // ---- lytween completion: delete / calllua handler --------------------
+    // HENPRI.exe 0x1400dd02c–0x1400dd14a: a tween may carry `delete` (remove
+    // the layer when it ends) or handler=calllua+function. We used to drop
+    // both, so `delete` temporary layers stayed in the scene.
+    {
+        artc::Compositor comp;
+        artc::LuaEngine tw;
+        Check(tw.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for tween");
+        Check(tw.DispatchTag("lyc", {{"id", "tmp"}, {"width", "4"},
+                                     {"height", "4"}, {"color", "ff000000"}},
+                             false),
+              "lyc creates the temp layer");
+        Check(tw.DispatchTag("lytween", {{"id", "tmp"}, {"param", "alpha"},
+                                         {"from", "255"}, {"to", "0"},
+                                         {"time", "0"}, {"delete", "1"}},
+                             false),
+              "lytween with delete dispatches");
+        comp.Update(1000.0);
+        tw.RunEnterFrame();
+        Check(!comp.GetLayerInfo("tmp").found, "delete=1 removed the layer");
+        // handler=calllua must reach the Lua function with the tween's attrs.
+        Check(tw.DoString("tweenDone = nil\n"
+                          "function onTweenDone(e, p) tweenDone = p.id end",
+                          "define-tween-handler"),
+              "define the completion handler");
+        Check(tw.DispatchTag("lyc", {{"id", "tmp2"}, {"width", "4"},
+                                     {"height", "4"}, {"color", "ff000000"}},
+                             false),
+              "lyc creates the second layer");
+        Check(tw.DispatchTag("lytween", {{"id", "tmp2"}, {"param", "alpha"},
+                                         {"from", "255"}, {"to", "0"},
+                                         {"time", "0"}, {"handler", "calllua"},
+                                         {"function", "onTweenDone"}},
+                             false),
+              "lytween with a handler dispatches");
+        comp.Update(2000.0);
+        tw.RunEnterFrame();
+        Check(tw.DoString("assert(tweenDone == 'tmp2', 'done=' .. tostring(tweenDone))",
+                          "check-tween-handler"),
+              "the completion handler ran with the tween's id");
+    }
+
     // ---- chgmsg: stack=0 does not push; /chgmsg on an empty stack is inert
     // HENPRI.exe 0x1400d1b62: only a single-byte "0" suppresses the push;
     // 0x1400d1ffd: an empty stack is a logged no-op, not a reset to "".

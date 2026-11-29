@@ -46,6 +46,22 @@ All notable changes to this project are recorded here. The format follows
     input-suppression overlay (not read-skip), `backloglayer` is the backlog
     viewer config, `slider` is an engine-drawn two-layer widget, `ime` is real
     IMM32 integration and `lysave` needs a per-layer snapshot API.
+- Three audits then compared the handlers we *do* implement with the original
+  ones (ENGINE-REVERSE §1.5.3–§1.5.5), which found contract differences on the
+  hot path:
+  - `lyc` builds a solid bitmap from `width`+`height`+`color` when the image
+    is missing (20 colour-only call sites), anchors a fresh layer at the
+    bitmap centre, and deletes a same-id layer first so a rebuild starts from
+    defaults; `lyprop`'s `clip` gate and `lyc mask` are still open.
+  - `exec command="skip"` (25 sites) now sets/toggles the engine skip flag and
+    publishes `s.status.commandskip`; it was a no-op before.
+  - `chgmsg` honours `stack="0"`, names an id-less selection instead of
+    choosing "", and `/chgmsg` on an empty stack is a no-op rather than a
+    reset; `rt`'s `omitblankline` is "true unless 0"; `indent`'s missing range
+    defaults to 0 (no indent).
+  - Open, documented in §1.5.5: per-layer `prohibit`/`indent`/`wordparts`
+    (UI text currently inherits the body's rules), `print` overflow paging,
+    the first-selection font reset, `clip`, `mask` and `clickablethreshold`.
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
