@@ -55,6 +55,12 @@ using namespace artc;
 // metrics (stage size, view size) and the window.
 void InstallMacTextInput(artc::LuaEngine &lua);
 
+// HTTP transport shared by [httpget]/[httppost]: the session carries the
+// redirect policy delegate (the original never follows a GET redirect and
+// follows exactly one POST hop).
+NSURLSession *HttpSession(void);
+void HttpForgetTask(NSURLSessionTask *task);
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -340,10 +346,12 @@ struct Engine {
                             forHTTPHeaderField:@"Content-Type"];
                     }
                 }
-                NSURLSessionDataTask *task = [[NSURLSession sharedSession]
+                __block NSURLSessionDataTask *task_ref = nil;
+                NSURLSessionDataTask *task = [HttpSession()
                     dataTaskWithRequest:rq
                       completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
                           artc::LuaEngine::HttpResult out;
+                          HttpForgetTask(task_ref);
                           @synchronized(g_http_tasks) {
                               [g_http_tasks removeObjectForKey:@(id)];
                           }
@@ -365,6 +373,7 @@ struct Engine {
                           }
                           done(out);
                       }];
+                task_ref = task;
                 @synchronized(g_http_tasks) { g_http_tasks[@(id)] = task; }
                 [task resume];
             }
@@ -375,7 +384,10 @@ struct Engine {
                 task = [g_http_tasks objectForKey:@(id)];
                 [g_http_tasks removeObjectForKey:@(id)];
             }
-            if (task) [task cancel];
+            if (task) {
+                HttpForgetTask(task);
+                [task cancel];
+            }
         });
         // [exec command=fullscreen|minimize] — window commands. The original
         // toggles fullscreen and minimizes/restores the window; on macOS those
@@ -930,6 +942,62 @@ NSSize FitStageToScreen(int stage_w, int stage_h) {
 }
 
 } // namespace
+
+// ---- HTTP transport: shared session + redirect policy ------------------
+@interface ArctHttpRedirect : NSObject <NSURLSessionTaskDelegate>
+@end
+
+static NSURLSession *g_http_session = nil;
+static ArctHttpRedirect *g_http_redirect = nil;
+static NSMutableDictionary *g_http_hops = nil;
+
+NSURLSession *HttpSession(void) {
+    if (!g_http_session) {
+        g_http_hops = [[NSMutableDictionary alloc] init];
+        g_http_redirect = [[ArctHttpRedirect alloc] init];
+        NSURLSessionConfiguration *cfg =
+            [NSURLSessionConfiguration defaultSessionConfiguration];
+        // The original has no timeout (sock+0x34 is only cleared); the host
+        // keeps an effectively infinite one.
+        cfg.timeoutIntervalForRequest = 86400.0 * 7.0;
+        cfg.timeoutIntervalForResource = 86400.0 * 7.0;
+        g_http_session = [NSURLSession sessionWithConfiguration:cfg
+                                                       delegate:g_http_redirect
+                                                  delegateQueue:nil];
+    }
+    return g_http_session;
+}
+
+void HttpForgetTask(NSURLSessionTask *task) {
+    if (!task || !g_http_hops) return;
+    @synchronized(g_http_hops) {
+        [g_http_hops removeObjectForKey:@(task.taskIdentifier)];
+    }
+}
+
+@implementation ArctHttpRedirect
+- (void)URLSession:(NSURLSession *)session
+                          task:(NSURLSessionTask *)task
+    willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+                    newRequest:(NSURLRequest *)request
+             completionHandler:(void (^)(NSURLRequest *_Nullable))completionHandler {
+    (void)session;
+    (void)response;
+    NSString *method = task.originalRequest.HTTPMethod ?: @"GET";
+    BOOL follow = NO;
+    @synchronized(g_http_hops) {
+        NSNumber *hops = g_http_hops[@(task.taskIdentifier)];
+        const NSInteger count = hops ? [hops integerValue] : 0;
+        // GET: gate +0x110 = 1, never follow (0x140171177). POST: follows one
+        // hop and re-issues it as GET (0x140170d4a / 0x1401716ee-0x140171c30).
+        if ([method isEqualToString:@"POST"] && count < 1) {
+            g_http_hops[@(task.taskIdentifier)] = @(count + 1);
+            follow = YES;
+        }
+    }
+    completionHandler(follow ? request : nil);
+}
+@end
 
 // ---- [ime] host text input backend -------------------------------------
 // The original field branch is a real Win32 EDIT child window

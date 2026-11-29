@@ -1230,6 +1230,57 @@ int main() {
         Check(ev.DoString("e:setEventFilter(nil)", "filter-code-clear"), "clear the filter");
     }
 
+    // ---- click penetration: a click reaches the layer underneath --------
+    // A click registration with a non-zero penetration byte lets the click
+    // continue to the next layer with a click event (0x1400df4db); the first
+    // layer keeps the framework's cursor routing.
+    {
+        artc::Compositor pc;
+        pc.Init(1280, 720);
+        pc.SetProps("pen.a", {{"left", "0"}, {"top", "0"}, {"w", "100"}, {"h", "100"}});
+        pc.SetProps("pen.b", {{"left", "0"}, {"top", "0"}, {"w", "100"}, {"h", "100"}});
+        for (const auto &layer : pc.Layers())
+            const_cast<artc::Layer &>(layer).texture = 1;
+        const auto hits = pc.HitLayers(10, 10);
+        Check(hits.size() >= 2, "both stacked layers are hit");
+        const std::string top = hits[0], bottom = hits[1];
+        artc::LuaEngine pe;
+        Check(pe.Init(&packs, ini, "windows", 1280, 720, &pc), "lua init for penetration");
+        Check(pe.DoString("pa=0; pb=0; function penA() pa=pa+1 end;"
+                          "function penB() pb=pb+1 end", "pen-handlers"),
+              "define penetration handlers");
+        Check(pe.DispatchTag("lyevent", {{"id", top}, {"type", "click"},
+                                         {"handler", "calllua"},
+                                         {"function", "penA"}}, false),
+              "register the top click");
+        Check(pe.DispatchTag("lyevent", {{"id", bottom}, {"type", "click"},
+                                         {"handler", "calllua"},
+                                         {"function", "penB"}}, false),
+              "register the bottom click");
+        pe.ClickAt(10, 10);
+        pe.RunEnterFrame();
+        Check(pe.DoString("assert(pa==1 and pb==0, 'a='..pa..' b='..pb)", "pen-off"),
+              "without penetration only the top layer fires");
+        Check(pe.DispatchTag("lyevent", {{"id", top}, {"type", "click"},
+                                         {"handler", "calllua"},
+                                         {"function", "penA"},
+                                         {"penetration", "1"}}, false),
+              "make the top registration penetrate");
+        pe.ClickAt(10, 10);
+        pe.RunEnterFrame();
+        Check(pe.DoString("assert(pa==2 and pb==1, 'a='..pa..' b='..pb)", "pen-on"),
+              "penetration bubbles the click to the layer underneath");
+        Check(pe.DispatchTag("lyevent", {{"id", top}, {"type", "click"},
+                                         {"handler", "calllua"},
+                                         {"function", "penA"},
+                                         {"penetration", "0"}}, false),
+              "disable penetration with a single 0");
+        pe.ClickAt(10, 10);
+        pe.RunEnterFrame();
+        Check(pe.DoString("assert(pa==3 and pb==1, 'a='..pa..' b='..pb)", "pen-single-zero"),
+              "the one-byte value 0 means no penetration");
+    }
+
     // ---- setonclick and lyevent write the same ILayer event slot ---------
     // 0x1400df54a → ILayer::SetEvent 0x1400a4a50, the same slots [lyevent]
     // uses; the newest registration wins and the Lua filter receives the

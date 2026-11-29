@@ -1704,9 +1704,23 @@ void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
     // decorative child happens to be drawn on top of it — the choice-button
     // text layer `1.80.120.N.0.0.2` sits above the button image `.0` that
     // carries the lyevent, and tapping the text must still pick the choice.
+    // Collect the click chain front-to-back: a registration with a non-zero
+    // `penetration` byte lets the click reach the layer underneath
+    // (0x1400df4db-0x1400df4f7 decides "single byte '0' means false").
     std::string id;
+    std::vector<std::string> click_chain;
+    auto penetrates = [](const std::vector<std::pair<std::string, std::string>> &attrs) {
+        for (const auto &kv : attrs)
+            if (kv.first == "penetration")
+                return !(kv.second.size() == 1 && kv.second[0] == '0');
+        return false;
+    };
     for (const std::string &cand : compositor_->HitLayers(x, y)) {
-        if (FindLayerEvent(cand, "click", nullptr)) { id = cand; break; }
+        std::vector<std::pair<std::string, std::string>> hit_attrs;
+        if (!FindLayerEvent(cand, "click", &hit_attrs)) continue;
+        click_chain.push_back(cand);
+        if (id.empty()) id = cand;
+        if (!penetrates(hit_attrs)) break;
     }
     if (id.empty()) id = compositor_->HitLayer(x, y);
     Log(kLogInfo, "click: hit='" + id + "' registered=" +
@@ -1887,6 +1901,24 @@ void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
         if (allow_fallback && (!self_contained || in_dialog) && (!dispatched || in_dialog)) {
             if (!FireOnPush(1, false)) FireOnPush(1, true);
         }
+    }
+    // Penetration: the first layer keeps the framework's cursor/exec routing
+    // above; the layers it lets through run their own click/function/over
+    // callbacks (no text advance and no CLICK-key fallback).
+    for (size_t n = 1; n < click_chain.size(); ++n) {
+        std::vector<std::pair<std::string, std::string>> extra;
+        std::string extra_tag = "lyevent";
+        if (!FindLayerEvent(click_chain[n], "click", &extra, &extra_tag)) continue;
+        if (FilterEvent(extra_tag, extra) != 0) continue;
+        bool fired = false;
+        for (const auto &kv : extra) {
+            if ((kv.first == "function" || kv.first == "click" || kv.first == "over") &&
+                !kv.second.empty()) {
+                CallEvent(kv.second, extra, true);
+                fired = true;
+            }
+        }
+        if (!fired) DispatchSetonAttrs(extra);
     }
     if (script_runner_) script_runner_->EndEvent(event);
 }
