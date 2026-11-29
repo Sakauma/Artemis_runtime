@@ -304,6 +304,32 @@ int main() {
         "append pages"), "selecting a message layer preserves its page");
     c.SetProps("2",{{"left","0"},{"top","0"}}); c.Draw();
     Check(At(9,4)[0]==255, "appended second glyph survives switching message layers");
+    // [print] overflow: a message layer shorter than the laid-out text sets
+    // s.overflowed and, with overflow=0, pages via @ (click) / rp (clear) /
+    // the remaining text (HENPRI.exe 0x1400cc75f).
+    {
+        Check(messages.DoString(
+                  "e:tag{'chgmsg',id='ov'};"
+                  "e:tag{'font',face='font.ttf',size=10,width=30,height=40,left=0,top=0,overflow='0'};"
+                  "e:tag{'print',data='AAAAAAAAAAAAAAAAAAAA'}", "overflow print"),
+              "print overflows a short message layer");
+        Check(messages.DoString(
+                  "assert(e:var('s.overflowed')=='1','ov='..tostring(e:var('s.overflowed')))",
+                  "check-overflowed"),
+              "s.overflowed is set on overflow");
+        Check(messages.QueuedTagName()=="@", "overflow queues a click wait first");
+        std::string qname; std::vector<std::pair<std::string,std::string>> qattrs;
+        Check(messages.PopQueuedTag(&qname,&qattrs) && qname=="@", "pop the click wait");
+        Check(messages.PopQueuedTag(&qname,&qattrs) && qname=="rp", "then the clear");
+        Check(messages.PopQueuedTag(&qname,&qattrs) && qname=="print",
+              "then the remaining print");
+        std::string rest;
+        for (const auto& kv : qattrs) if (kv.first == "data") rest = kv.second;
+        Check(!rest.empty(), "the remaining text is not empty");
+        while (messages.PopQueuedTag(&qname,&qattrs)) {}
+        messages.DoString("e:tag{'rp'}; e:tag{'lydel',id='ov'}", "cleanup overflow");
+    }
+
     Check(messages.DoString("e:tag{'chgmsg',id='2'}; e:tag{'rp'}; e:tag{'print',data='A'}", "clear page"),
           "rp clears the selected page"); c.Draw();
     Check(At(9,4)[0]==0 && At(3,4)[0]==255, "rp replaces the old page instead of appending");

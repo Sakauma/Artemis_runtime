@@ -11,6 +11,7 @@
 #include "render/compositor.h"
 #include "script/dialog_request.h"
 #include "log/logger.h"
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <string>
@@ -315,6 +316,61 @@ bool LuaEngine::TagPrint(const std::string &tag, TagAttrs &m) {
     }
     compositor_->SetText(
             msg_layer_, text, size, color, wrap, fr, page.ruby);
+
+    // [print] overflow. The original's put_text returns -2 when the text no
+    // longer fits the message layer's surface (HENPRI.exe 0x1400cc5c0): it
+    // sets s.overflowed and, when the font's overflow flag is off, pages by
+    // queueing "@" (click wait), "rp" (clear) and a print of the unconsumed
+    // remainder (0x1400cc75f–0x1400cca22). With overflow on, the surface
+    // simply clips (the flag is 1 everywhere in this title).
+    const auto box = fr.find("height");
+    const float box_h = box != fr.end() ? std::atof(box->second.c_str()) : 0.0f;
+    if (box_h > 1.0f) {
+        const auto info = compositor_->GetLayerInfo(msg_layer_);
+        if (info.found && info.height > box_h + 1.0f) {
+            sysvals_["overflowed"] = "1";
+            const bool allow_overflow =
+                !(fr.count("overflow") && fr.at("overflow") == "0");
+            if (!allow_overflow && !page.ruby_active) {
+                // Longest UTF-8 prefix that still fits the layer box.
+                const size_t full = text.size();
+                size_t lo = 0, hi = full;
+                while (lo < hi) {
+                    size_t mid = lo + (hi - lo + 1) / 2;
+                    while (mid < full && mid > lo &&
+                           (static_cast<unsigned char>(text[mid]) & 0xC0) == 0x80)
+                        --mid;
+                    if (mid <= lo) break;
+                    compositor_->SetText(msg_layer_, text.substr(0, mid), size,
+                                         color, wrap, fr, page.ruby);
+                    const auto probe = compositor_->GetLayerInfo(msg_layer_);
+                    if (probe.found && probe.height <= box_h + 1.0f) lo = mid;
+                    else hi = mid - 1;
+                }
+                if (lo == 0) {
+                    // The original drops a fragment that cannot fit a single
+                    // line and logs it (0x1400cc744).
+                    Log(kLogWarn, "print: fragment does not fit the message layer, dropped");
+                    text.clear();
+                    page.ruby.clear();
+                    compositor_->SetText(msg_layer_, "", size, color, wrap, fr, page.ruby);
+                    return true;
+                }
+                const std::string remainder = text.substr(lo);
+                text.resize(lo);
+                page.ruby.erase(
+                    std::remove_if(page.ruby.begin(), page.ruby.end(),
+                                   [lo](const TextRuby &r) { return r.start + r.length > lo; }),
+                    page.ruby.end());
+                compositor_->SetText(msg_layer_, text, size, color, wrap, fr, page.ruby);
+                EnqueueTag("@", {});
+                EnqueueTag("rp", {});
+                EnqueueTag("print", {{"data", remainder}});
+                Log(kLogInfo, "print: page overflow, queued " +
+                                  std::to_string(remainder.size()) + " bytes");
+            }
+        }
+    }
     if (msg_layer_ == glyph_message_layer_) HomeGlyph();
     return true;
 }
