@@ -2204,6 +2204,19 @@ void LuaEngine::PollControlSkip() {
                  it == named_events_.end() ? kEmpty : it->second);
 }
 
+bool LuaEngine::NotifySetonEvent(const std::string &tag_name) {
+    // "setonbacklogin" → registration map key "onbacklogin" (the same shape
+    // TagGenericSetOn uses: drop the "set" prefix, keep the "on").
+    if (tag_name.rfind("set", 0) != 0) return false;
+    const std::string key = tag_name.substr(3);
+    const auto it = named_events_.find(key);
+    if (it == named_events_.end()) return false;
+    const auto attrs = it->second;   // the callback may unregister itself
+    if (!FilterEvent(tag_name.c_str(), attrs)) return true;
+    DispatchSetonAttrs(attrs);
+    return true;
+}
+
 void LuaEngine::FireNamedEvent(const std::string &key) {
     const auto it = named_events_.find(key);
     if (it == named_events_.end()) return;

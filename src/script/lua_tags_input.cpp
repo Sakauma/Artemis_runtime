@@ -60,9 +60,16 @@ bool LuaEngine::TagExecAutoMode(const std::string &tag, TagAttrs &m) {
     // Window/system commands (fullscreen/hide/minimize/rclick/backlog) are
     // host concerns. The original toggles fullscreen (0x1400c29e0) and
     // minimizes/restores the window (ShowWindow 6/9); hand them to the host.
+    if (cmd->second == "backlog") {
+        // The original enters the engine backlog view here (mode 6), which
+        // raises [setonbacklogin] (0x1400c129a). This port's backlog is a Lua
+        // view, so the tag only signals the event; the host hook is optional.
+        if (window_command_handler_) window_command_handler_(cmd->second);
+        NotifySetonEvent("setonbacklogin");
+        return true;
+    }
     if (cmd->second == "fullscreen" || cmd->second == "minimize" ||
-        cmd->second == "hide" || cmd->second == "rclick" ||
-        cmd->second == "backlog") {
+        cmd->second == "hide" || cmd->second == "rclick") {
         if (window_command_handler_) {
             window_command_handler_(cmd->second);
             return true;

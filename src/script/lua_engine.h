@@ -824,6 +824,11 @@ public:
     // policy and publishes s.status.windowbutton. Returns true when a handler
     // consumed the event (the host must not perform its default action).
     bool NotifyWindowButton(int button);
+    // Fire one [seton…] event by its registered tag name (e.g. "setonbacklogin").
+    // The engine raises the events it has state for; this hook lets a host or a
+    // framework integration raise the rest (backlog open/close, directory
+    // change) through the same filter + dispatch path.
+    bool NotifySetonEvent(const std::string &tag_name);
 };
 
 } // namespace artc

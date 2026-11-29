@@ -217,6 +217,16 @@ All notable changes to this project are recorded here. The format follows
   strings and ships only d3dcompiler_47/iarsys64, and this title has no
   image_l2d.lua (its characters go through E-mote). Recorded as a build
   variant, not an implementation gap.
+- The whole `seton*`/`delon*` family (42 names, two handlers) is wired: the
+  six layer events install into the same `ILayer` slots as `[lyevent]` and
+  carry their registration name to the Lua event filter; the dispatcher's
+  file/label/call/handler execution is shared (`DispatchSetonAttrs`);
+  `setonwindowbutton` has its default slot, `setonvideofinish` fires on video
+  EOF, `setonpush` keeps `key=0` so `delonpush` can remove it, and the
+  command/control-skip events carry the registered attributes under the
+  `ctx+0x48` gate. `NotifySetonEvent(tag)` lets a host raise the two events
+  this architecture has no internal trigger for (`setonbacklogin/out`,
+  `setondirchg`); `exec command=backlog` raises `setonbacklogin`.
 - The engine's real tag table has **149 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser. The

@@ -514,6 +514,34 @@ int main() {
         Check(dbg.DispatchTag("debugprint", {}, false), "debugprint without attributes");
     }
 
+    // ---- generic seton events the engine has no built-in trigger for -----
+    // backlogin/out and dirchg are raised through NotifySetonEvent; the
+    // registration + filter + dispatch path is the same as every other event.
+    {
+        artc::LuaEngine ev;
+        Check(ev.Init(&packs, ini, "windows", 1280, 720), "lua init for seton notify");
+        Check(ev.DoString("setonHits = {};\n"
+                          "function onBacklogIn(e, p) setonHits[#setonHits+1] = 'in' end\n"
+                          "function onDirChg(e, p) setonHits[#setonHits+1] = 'dir' end",
+                          "seton-handlers"), "define the seton handlers");
+        Check(ev.DispatchTag("setonbacklogin", {{"handler", "calllua"},
+                                                {"function", "onBacklogIn"}}, false),
+              "register setonbacklogin");
+        Check(ev.DispatchTag("setondirchg", {{"handler", "calllua"},
+                                             {"function", "onDirChg"}}, false),
+              "register setondirchg");
+        Check(ev.NotifySetonEvent("setonbacklogin"), "raise setonbacklogin");
+        Check(ev.NotifySetonEvent("setondirchg"), "raise setondirchg");
+        Check(ev.DoString("assert(#setonHits == 2 and setonHits[1] == 'in' and "
+                          "setonHits[2] == 'dir', 'n=' .. #setonHits)", "seton-notify-check"),
+              "the registered events run through the notify hook");
+        Check(!ev.NotifySetonEvent("setonbacklogout"), "an unregistered event is not raised");
+        Check(ev.DispatchTag("exec", {{"command", "backlog"}}, false), "exec backlog");
+        Check(ev.DoString("assert(#setonHits == 3 and setonHits[3] == 'in', "
+                          "'n=' .. #setonHits)", "exec-backlog-in"),
+              "exec backlog raises setonbacklogin");
+    }
+
     // ---- httpget/httppost: async request, wait state, named results ------
     // 0x1400ea700 only starts the request and parks the interpreter; the
     // result goes to varname_code/varname_data, one request at a time.
