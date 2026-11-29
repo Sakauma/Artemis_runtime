@@ -110,6 +110,13 @@ All notable changes to this project are recorded here. The format follows
   - `lyc mask` multiplies the layer's alpha by a mask image at upload (a
     missing mask errors and creates no layer). The title's 17 masked layers
     are save/load/CG/favorite thumbnails, previously drawn as plain rectangles.
+- Two always-on behaviours were restored from the audio/flow audits:
+  - script volumes are applied: every voice is multiplied by the BGM/SE master
+    (`s.bgmvol` / `s.sevol`) and SE channels by `s.segain.<id>`, at output
+    time, so the in-game volume sliders work and SE is no longer ~5% loud;
+  - `[jump cond=…]` goes through the framework tag filter again: the native
+    runner used to short-circuit jump/call before the filter, so conditional
+    jumps always jumped (the title's config-reset path was dead).
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
