@@ -220,9 +220,11 @@ int RunDrive(const std::string &pack, const std::string &osName, int frames,
         }
         waited = w;
 
-        // 4) step the native script runner (≤ 4 lines per frame)
+        // 4) step the native script runner until it waits (original main loop,
+        // 0x1400c083c). The safety cap mirrors the mac host.
         if (!w && runner && runner->Loaded() && !runner->Halted()) {
-            for (int n = 0; n < 4 && runner->Loaded() && !runner->Halted(); ++n) {
+            uint64_t steps = 0;
+            while (runner->Loaded() && !runner->Halted() && !(lua && lua->IsWaiting())) {
                 if (std::getenv("ARTC_STEP_TRACE")) {
                     const AsbLine &ln = runner->Current();
                     Log(kLogInfo, std::string("step pc=") +
@@ -236,7 +238,11 @@ int RunDrive(const std::string &pack, const std::string &osName, int frames,
                 runner->ExecuteLine(*lua);
                 // command-boundary queue processing (estag call chains)
                 drain();
-                if (lua && lua->IsWaiting()) break;
+                if (++steps >= 100000) {
+                    Log(kLogError, "drive: runner executed 100000 lines without a wait; "
+                                   "stopping this frame");
+                    break;
+                }
             }
         } else if (!w && lua && lua->HasQueuedTag()) {
             // runner not loaded yet: still process the boot estag chain.

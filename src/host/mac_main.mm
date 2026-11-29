@@ -567,14 +567,21 @@ struct Engine {
         artc::LuaEngine &lua = ctx->lua();
         artc::AsbRunner &runner = ctx->runner();
         if (runner.Loaded() && !runner.Halted() && !lua.IsWaiting()) {
-            // Four instructions per frame is the port's pacing baseline. The
-            // original instead runs until a wait state (0x1400c083c loop);
-            // switching was measured to change both reference frame hashes,
-            // so it is a deliberate re-baseline decision, not a silent fix.
-            for (int i = 0; i < 4 && runner.Loaded() && !runner.Halted(); ++i) {
+            // Match the original main loop (0x1400c083c): keep executing
+            // instructions until one parks the interpreter on a wait state
+            // (or the script halts). The old four-lines-per-frame budget was a
+            // port artifact and is gone; the safety cap only guards against a
+            // script that never waits (which would also hang the original).
+            uint64_t steps = 0;
+            while (runner.Loaded() && !runner.Halted() && !lua.IsWaiting()) {
                 runner.ExecuteLine(lua);
                 DrainQueued();
-                if (lua.IsWaiting()) break;
+                if (++steps >= 100000) {
+                    artc::Log(artc::kLogError,
+                              "mac host: runner executed 100000 lines without a wait; "
+                              "stopping this frame (script likely has no wait state)");
+                    break;
+                }
             }
         } else if (!lua.IsWaiting() && lua.HasQueuedTag()) {
             DrainQueued();

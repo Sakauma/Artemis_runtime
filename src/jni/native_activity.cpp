@@ -678,14 +678,18 @@ void EngineThreadMain(ANativeActivity *activity) {
             }
             // 2) native script execution (compiled .asb tag stack)
             if (runner.Loaded() && !runner.Halted() && !lua.IsWaiting()) {
-                for (int steps = 0; steps < 4 && runner.Loaded() &&
-                                    !runner.Halted(); ++steps) {
+                // Original main loop (0x1400c083c): run until a wait state.
+                uint64_t steps = 0;
+                while (runner.Loaded() && !runner.Halted() && !lua.IsWaiting()) {
                     // Lua may jump/call/return while the instruction runs;
                     // ExecuteLine does not retain references into the script.
                     runner.ExecuteLine(lua);
                     // command-boundary queue processing (estag chains)
                     drain();
-                    if (lua.IsWaiting()) break;
+                    if (++steps >= 100000) {
+                        LOGE("runner executed 100000 lines without a wait; stopping this frame");
+                        break;
+                    }
                 }
             } else if (!lua.IsWaiting() && lua.HasQueuedTag()) {
                 // runner not loaded yet: still process queued tags (the boot
