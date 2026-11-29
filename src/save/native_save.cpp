@@ -92,13 +92,138 @@ struct Archive {
     }
 };
 }
+namespace {
+// ---- native writer -------------------------------------------------------
+struct Writer {
+    std::vector<uint8_t> data;
+    void U32(uint32_t n) { for (int i = 0; i < 4; ++i) { data.push_back(uint8_t(n & 255)); n >>= 8; } }
+    void Str(const std::string &s) {
+        U32(uint32_t(s.size()));
+        data.insert(data.end(), s.begin(), s.end());
+    }
+    void Strings(const std::map<std::string, std::string> &m) {
+        U32(uint32_t(m.size()));
+        for (const auto &kv : m) { Str(kv.first); Str(kv.second); }
+    }
+    size_t size() const { return data.size(); }
+};
+
+void PutCommands(Writer &w, const std::map<std::string, std::vector<SavedCommand>> &sets) {
+    w.U32(uint32_t(sets.size()));
+    for (const auto &kv : sets) {
+        w.Str(kv.first);
+        w.U32(uint32_t(kv.second.size()));
+        for (const auto &c : kv.second) {
+            w.U32(0);            // source line (the decoder ignores it)
+            w.Str(c.name);
+            w.Strings(c.attrs);
+        }
+    }
+}
+
+void PutDirectory(Writer &w,
+                  const std::vector<std::pair<size_t, std::vector<std::pair<uint32_t, size_t>>>> &objects) {
+    w.U32(uint32_t(objects.size()));
+    for (const auto &obj : objects) {
+        w.U32(uint32_t(obj.first));
+        w.U32(uint32_t(obj.second.size()));
+        for (const auto &f : obj.second) { w.U32(f.first); w.U32(uint32_t(f.second)); }
+    }
+}
+
+bool WrapNative(const char *magic, const Writer &body, std::vector<uint8_t> &out,
+                std::string &error) {
+    out.assign(magic, magic + 4);
+    for (int i = 0; i < 4; ++i) out.push_back(uint8_t((1003u >> (i * 8)) & 255));
+    for (int i = 0; i < 4; ++i) out.push_back(uint8_t((uint32_t(body.size()) >> (i * 8)) & 255));
+    uLongf bound = compressBound(uLong(body.size()));
+    std::vector<uint8_t> compressed(bound);
+    if (compress2(compressed.data(), &bound, body.data.data(), uLong(body.size()), 6) != Z_OK) {
+        error = "native zlib compression failed";
+        return false;
+    }
+    out.insert(out.end(), compressed.begin(), compressed.begin() + bound);
+    return true;
+}
+} // namespace
+
+bool EncodeNativeSystemBank(const VariableBank &vars, bool bowx,
+                            std::vector<uint8_t> &out, std::string &error) {
+    error.clear();
+    Writer body;
+    body.Strings(vars);
+    const size_t directory = body.size();
+    std::vector<std::pair<size_t, std::vector<std::pair<uint32_t, size_t>>>> objects{
+        {0, {{1, 0}}}};
+    PutDirectory(body, objects);
+    body.U32(uint32_t(directory));
+    return WrapNative(bowx ? "BOWX" : "BOWS", body, out, error);
+}
+
+bool EncodeNativeSave(const NativeSave &save, std::vector<uint8_t> &out,
+                      std::string &error) {
+    error.clear();
+    // Keep the native grouping; a caller that only filled the flat vector is
+    // grouped by the command's own id attribute.
+    std::map<std::string, std::vector<SavedCommand>> layer_sets = save.layer_sets;
+    if (layer_sets.empty()) {
+        for (const auto &c : save.layers) {
+            const auto id = c.attrs.find("id");
+            layer_sets[id == c.attrs.end() ? "0" : id->second].push_back(c);
+        }
+    }
+    Writer text, layers, bank;
+    PutCommands(text, save.text);
+    PutCommands(layers, layer_sets);
+    bank.Strings(save.variables);
+    const size_t text_off = 0;
+    const size_t layers_off = text.size();
+    const size_t bank_off = layers_off + layers.size();
+    Writer body;
+    body.data.insert(body.data.end(), text.data.begin(), text.data.end());
+    body.data.insert(body.data.end(), layers.data.begin(), layers.data.end());
+    body.data.insert(body.data.end(), bank.data.begin(), bank.data.end());
+    const size_t directory = body.size();
+    std::vector<std::pair<size_t, std::vector<std::pair<uint32_t, size_t>>>> objects{
+        {0, {{24, text_off}, {26, layers_off}, {30, bank_off}}},
+        {bank_off, {{2, bank_off}}}};
+    PutDirectory(body, objects);
+    body.U32(uint32_t(directory));
+    return WrapNative("BOWS", body, out, error);
+}
+
+bool EncodeNativeGlobals(const NativeGlobals &globals, std::vector<uint8_t> &out,
+                         std::string &error) {
+    error.clear();
+    Writer lines, vars;
+    lines.U32(uint32_t(globals.read_lines.size()));
+    for (const auto &kv : globals.read_lines) {
+        lines.Str(kv.first);
+        lines.U32(uint32_t(kv.second.size()));
+        for (uint32_t line : kv.second) lines.U32(line);
+    }
+    vars.Strings(globals.variables);
+    const size_t lines_off = 0;
+    const size_t vars_off = lines.size();
+    Writer body;
+    body.data.insert(body.data.end(), lines.data.begin(), lines.data.end());
+    body.data.insert(body.data.end(), vars.data.begin(), vars.data.end());
+    const size_t directory = body.size();
+    std::vector<std::pair<size_t, std::vector<std::pair<uint32_t, size_t>>>> objects{
+        {0, {{1, lines_off}, {2, vars_off}}}};
+    PutDirectory(body, objects);
+    body.U32(uint32_t(directory));
+    return WrapNative("BOWG", body, out, error);
+}
+
 bool DecodeNativeSave(const std::vector<uint8_t>& file,NativeSave& out,std::string& error) {
     try {
         Archive a(file);NativeSave next;
         auto bank=a.Field(0,30,a.directory);
         auto vars=a.Field(bank.pos,2,bank.end);next.variables=vars.Strings();vars.End();
-        for(auto& entry:a.Commands(26))
-            for(auto& command:entry.second)next.layers.push_back(std::move(command));
+        next.layer_sets=a.Commands(26);
+        for(auto& entry:next.layer_sets)
+            for(auto& command:entry.second)next.layers.push_back(command);
         next.text=a.Commands(24);
         out=std::move(next);error.clear();return true;
     }catch(const std::exception& e){error=e.what();return false;}

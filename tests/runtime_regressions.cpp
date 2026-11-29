@@ -222,6 +222,43 @@ int main(int argc, char** argv) {
         Check(rejected>500,"byte flips are rejected rather than accepted or crashing");
     }
 
+    // Native write-back: the encoders must produce files the decoders accept,
+    // preserving binary strings, command groups and BOWG read-line sets.
+    {
+        artc::VariableBank vars{{"scr",std::string("a\0b",3)},{"empty",""},{"t.x","42"}};
+        for (bool bowx : {false, true}) {
+            std::vector<uint8_t> encoded;
+            std::string why;
+            Check(artc::EncodeNativeSystemBank(vars,bowx,encoded,why),why.c_str());
+            artc::VariableBank back;
+            Check(artc::DecodeNativeSystemBank(encoded,back,why),why.c_str());
+            Check(back==vars,"system bank round-trips through the native encoder");
+        }
+        artc::NativeSave save;
+        save.variables={{"scr","value"}};
+        artc::SavedCommand c1; c1.name="lyprop"; c1.attrs={{"id","1"},{"left","42"}};
+        artc::SavedCommand c2; c2.name="lyc"; c2.attrs={{"id","2"},{"x","1"}};
+        save.layer_sets["1"]={c1};
+        save.layer_sets["2"]={c2};
+        artc::SavedCommand p1; p1.name="print"; p1.attrs={{"data","hello"}};
+        save.text["adv"]={p1};
+        std::vector<uint8_t> save_bytes; std::string why;
+        Check(artc::EncodeNativeSave(save,save_bytes,why),why.c_str());
+        artc::NativeSave back;
+        Check(artc::DecodeNativeSave(save_bytes,back,why),why.c_str());
+        Check(back.variables==save.variables && back.layer_sets==save.layer_sets &&
+              back.text==save.text,"native save round-trips through the encoder");
+        Check(back.layers.size()==2,"the flattened layer view is rebuilt");
+        artc::NativeGlobals globals;
+        globals.variables={{"g.config","x\0y"}};
+        globals.read_lines["system/first.iet"]={3,7};
+        std::vector<uint8_t> globals_bytes;
+        Check(artc::EncodeNativeGlobals(globals,globals_bytes,why),why.c_str());
+        artc::NativeGlobals globals_back;
+        Check(artc::DecodeNativeGlobals(globals_bytes,globals_back,why),why.c_str());
+        Check(globals_back.variables==globals.variables &&
+              globals_back.read_lines==globals.read_lines,"BOWG globals round-trip");
+    }
     auto corrupt=native;corrupt.back()^=1;
     Check(!artc::DecodeNativeSave(corrupt,decoded,save_error),"native checksum verified");
     corrupt=native;corrupt.push_back(0);

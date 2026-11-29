@@ -8,10 +8,16 @@ using VariableBank = std::map<std::string, std::string>;
 struct SavedCommand {
     std::string name;
     std::map<std::string,std::string> attrs;
+    bool operator==(const SavedCommand& other) const {
+        return name == other.name && attrs == other.attrs;
+    }
 };
 struct NativeSave {
     std::map<std::string,std::string> variables;
     std::vector<SavedCommand> layers;
+    // Layers keep their native grouping (command-journal map keyed by layer
+    // id); `layers` is the flattened view for callers that do not care.
+    std::map<std::string,std::vector<SavedCommand>> layer_sets;
     std::map<std::string,std::vector<SavedCommand>> text;
 };
 struct NativeGlobals {
@@ -30,4 +36,14 @@ bool DecodeNativeGlobals(const std::vector<uint8_t>& file, NativeGlobals& out, s
 // envelope as BOWS, but the variable list lives in the root object's field 1
 // as a plain string map instead of the nested BOWS bank object.
 bool DecodeNativeSystemBank(const std::vector<uint8_t>& file, VariableBank& out, std::string& error);
+
+// ---- encoders (native write-back) ----------------------------------------
+// Same 1003 envelope/directory shape the decoders accept. `bowx` selects the
+// Artemis 2023 signature (HENPRI writes BOWX; older builds write BOWS).
+bool EncodeNativeSystemBank(const VariableBank& vars, bool bowx,
+                            std::vector<uint8_t>& out, std::string& error);
+bool EncodeNativeSave(const NativeSave& save, std::vector<uint8_t>& out,
+                      std::string& error);
+bool EncodeNativeGlobals(const NativeGlobals& globals, std::vector<uint8_t>& out,
+                         std::string& error);
 }
