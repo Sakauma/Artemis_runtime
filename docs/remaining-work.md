@@ -1,0 +1,71 @@
+# HENPRI 原生移植：未完成 / 未验证清单
+
+更新：2026-11-30（提交 `49d3f4c` 之后）
+适用仓库：`Sakauma/Artemis_runtime`（`main`）
+
+本文件只记录 **HENPRI 移植线**仍欠的东西；引擎层已关闭/已定案的项不再列出。
+项目目的、范围与"不提供游戏文件"声明见 [README](../README.md)。
+
+## 0. 当前状态
+
+- 注册表 **149/149** 个标签名全部有实现。
+- 三套回归各 **36/36**：默认、Linux 形态（`HEADLESS/NULL`）、ASan；CGL/compositor 回归通过。
+- macOS 宿主构建通过；确定性 A/B（`ARTC_FIXED_CLOCK=1`）：
+  - 标题帧 @600：`8749fb33796d8c01b1790dc93527b652dbfa07f463f39f818a80288e160feed9`
+  - 剧情帧 @3150（`--load-slot save0003.dat@2500`）：`04747fd9b871324fda0745f2faec5b487ef62a5518155f8fe14f4bfb264846ce`
+  - 标题哈希在 2026-11-30 的 B2 修正后**重新冻结**：runner 从"每帧 4 条"改为原版的
+    "跑到等待态"（`0x1400c083c`），旧标题基线是在错误节奏下录的。
+- 唯一实测作品是 **HENPRI**；没有测试过其他游戏。
+
+## 1. 代码层未完成（已知、非阻塞本作通关）
+
+| # | 项 | 现状 | 影响 |
+|---|---|---|---|
+| 1 | Android `ime` 真后端 | 目前是阻塞式原生输入对话框桩；JNI 目标本机未开启、无 NDK，改动**未经过编译验证** | 安卓端输入能用但不完整；首次 Android 构建需先编译确认 |
+| 2 | `ime` overlay 自绘候选 | 非 `field` 分支用系统候选/组合代替原版 `ImmGetCandidateListW` 自绘 | 视觉/交互不是逐像素等价 |
+| 3 | 查看器逐行排版 | 模型侧 min/max/scroll/边距字段已同构；逐行算法与 `+0x348` 布局记录未复刻（top margin/scroll 以 content offset 近似） | 引擎查看器（非本作框架回想）的排版细节不同 |
+| 4 | HTTP 超时 / Host 头 | 重定向策略已对齐（GET 不跟随、POST 一跳）；超时与 Host 端口受 `NSURLSession` 限制 | 与原版网络栈不完全一致 |
+| 5 | 原生 VM 快照 / `autosave.dat` 原版格式 | 写出的是本项目 ARCV 快照，不是原版 VM blob | 本机无法验证原版可读性 |
+| 6 | BOWS/BOWG 双向写出、内嵌截图导入 | 未实现（自身 ARCV 检查点可重启回读） | 存档格式兼容范围有限 |
+| 7 | `layer+0xa0` 写入者 / UAV(flags bit1) 路径 | 未定位 | 只影响中间渲染尺寸 override / 其他作品 |
+| 8 | 引擎查看器的 `[backlog] layer=`/`hide=` 属性 | 接受并记日志，未实现语义 | 仅影响依赖这些属性的作品 |
+
+## 2. 必须原版环境才能验证（不是"没做"）
+
+| # | 项 | 需要什么 |
+|---|---|---|
+| 1 | 原版能否读取本项目写出的存档 | 原版 Windows 程序 |
+| 2 | 与**原版**同变量、同帧逐像素对照 | 原版运行环境/录屏（当前 A/B 只是本项目自建基线） |
+| 3 | 视频循环 `loop=1` 首轮 EOF 是否回调 | 原版 Windows 实测 |
+| 4 | 声音两条 EOF 路径（`+0x40/+0x88/+0x90`）的精确语义 | 原版 Windows 实测 |
+| 5 | `hide` 输入命令 4 的默认键位 | 本作 `hide` 0 调用；由宿主配置 |
+| 6 | Android 宿主合同/真机验收（含 `ime` 桥） | Android 设备 + NDK |
+
+## 3. 已关闭、不要再列为缺口
+
+- video 结束回调：`CVTheora` vtable `0x1403616d8`、回调 `+0x30`、EOF `0x14001637f`。
+- sound 结束回调：`CSoundPlayer` 回调 `+0x50`、EOF `0x140162781`/`0x14016297b`；
+  显式 sstop 不触发（已用 `CancelSoundFinish` 对齐）。
+- `hide` mode 5：不是计时转场；已实现 `NotifyHideToggle()`。
+- `anime` `loop`：默认 -1 无限，`loop=N` 播 N+1 次（已修）。
+- VM `[r9+8]` 分派 ABI：`rcx=payload`、`rdx=Tag*`、`r8b=回放标志`。
+- runner 每帧步数（B2）：已改为跑到等待态；标题基线重新冻结。
+- `savess` 默认尺寸、`calllua` 过 TagFilter、click penetration、push 自动重复、
+  `backloglayer`/`ime` 标签级实现、backlog displayed range。
+
+## 4. 验证命令
+
+```bash
+cd <repo>
+cmake --build /tmp/artemis-rel --parallel 8 && ctest --test-dir /tmp/artemis-rel -j8
+cmake --build /tmp/artemis-ll  --parallel 8 && ctest --test-dir /tmp/artemis-ll  -j8
+cmake --build /tmp/artemis-san --parallel 8 && ASAN_OPTIONS=detect_leaks=0 ctest --test-dir /tmp/artemis-san -j8
+cmake --build build-mac --target artemis-mac artc -j8
+
+ARTC_FIXED_CLOCK=1 build-mac/artemis-mac <game-chain> --os windows \
+  --frames 700 --window 800x450 --snapshot /tmp/title-$(date +%s).png@600
+ARTC_FIXED_CLOCK=1 build-mac/artemis-mac <game-chain> --os windows \
+  --frames 3200 --load-slot save0003.dat@2500 --snapshot /tmp/story-$(date +%s).png@3150
+```
+
+> 仓库不含任何游戏资产；`<game-chain>` 指向你自己合法持有的游戏数据。

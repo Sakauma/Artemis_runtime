@@ -8,6 +8,16 @@
 > 仓库：<https://github.com/Sakauma/Artemis_runtime>（CI badge 需要仓库公开才能匿名显示）
 
 
+## 项目目的与范围（重要）
+
+- 本项目是为**在 macOS 上原生玩《HENPRI》**而做的 Artemis 兼容运行时。
+  当前唯一实测作品是 HENPRI；**没有测试过其他游戏**，不声称其他作品可运行。
+- 仓库**不提供、不下载、不分发任何原版游戏文件或资源**。要运行游戏，请自备
+  合法取得的游戏数据；`tests/` 使用自绘合成夹具。
+- 引擎代码来自上游兼容项目的演化；其余作品的"上游实测记录"只是历史陈述，
+  本仓库没有复验（见下文「上游的实测记录」）。
+- 当前未完成项和未验证项集中记录在 [docs/remaining-work.md](docs/remaining-work.md)。
+
 自研、可自行编译的 Artemis Engine 兼容运行时：产出安卓 `libartemis.so`，
 保留原有 JNI 导出和 NativeActivity 入口。Tyranor-Next 及原始 Android 壳的
 接口要求、已知缺口和验证状态见[嵌入指南](docs/embedding.md#android-host-contract)。
@@ -197,7 +207,7 @@ artc drive   <pack> --frames N --tap x,y@f   # host 帧循环驱动器（注入�
 | RealHentaiSituationDT `reaanidt.pfs`（PC，1047 文件） | 自动派生 ✓；ini 全平台节干净；148 个 .ast 多语言行格式完整解码 |
 | カラーマリス `main.16.*.obb`（Android OBB，829 文件） | 自动派生 ✓；TTF/JPG 魔数全对 |
 
-本条线自己验证过的只有 HENPRI 这一部，范围见上面「平台支持 → 验证状态」。
+本条线自己验证过的只有 **HENPRI** 这一部，没有测试过其他游戏；范围见上面「平台支持 → 验证状态」。
 Android 侧目前**只有构建与导出检查**。
 
 ## 接入官方模板壳
@@ -250,6 +260,8 @@ cd build-release && cpack --config CPackSourceConfig.cmake   # 源码包
 发布包只含源码/头文件/库/命令行工具，不含任何游戏资产。
 
 ## 非目标 / 已知缺口
+
+HENPRI 移植线当前的未完成/未验证项见 [docs/remaining-work.md](docs/remaining-work.md)；下面是引擎层面的已知缺口。
 
 - E-mote **非完整 SDK 等价**：有有限网格形变、部分模板/容器遍历与 stencil alpha mask 合成，但不保证任意模板实例化、所有 stencil 模式、复杂继承/深度/混合或独立阴影/光照模型；帧曲线 `zcc/ccc/cc` 仅接受、不应用，粒子/物理未实现。多文件 PSB 仍拒绝，ETC1/PVRTC 仍不支持
 - E-mote 加密仅覆盖上述 PSB/seed 路径，不保证任意整包结构过滤或 `EmoteFilterTexture` 纹理 callback 等价；`lzfs` 不支持字典、链接块及拼接帧。差分变量、flags/Pass/Step 的官方语义，复杂模型视觉、真实游戏命中与当前源码设备矩阵仍待验证；不能由已有合成测试或历史冒烟宣称 E2/E3/E7/E9/E14/E16 全部完成

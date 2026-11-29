@@ -10,6 +10,7 @@
 | [`embedding.md`](embedding.md) | 宿主契约：Android JNI 导出、NativeActivity 入口、生命周期、GL/音频要求 |
 | [`../examples/embed/`](../examples/embed/) | 最小可编译宿主示例 |
 | [`../CHANGELOG.md`](../CHANGELOG.md) | 版本历史 |
+| [`remaining-work.md`](remaining-work.md) | HENPRI 移植线的未完成/未验证清单（含哪些必须原版环境） |
 
 ## 贡献者
 
