@@ -718,6 +718,20 @@ int ToI(const std::string &s, int def = 0) {
 }
 } // namespace
 
+Compositor::~Compositor() {
+    {
+        std::lock_guard<std::mutex> lock(decode_mutex_);
+        decode_stop_ = true;
+        decode_jobs_.clear();
+    }
+    decode_cv_.notify_all();
+    decode_barrier_cv_.notify_all();
+    for (auto &worker : decode_pool_)
+        if (worker.joinable()) worker.join();
+    decode_pool_.clear();
+}
+
+
 const Compositor::TextRules &Compositor::RulesFor(const std::string &id) const {
     static const TextRules kEmpty;
     const auto it = text_rules_.find(id);
@@ -1512,6 +1526,19 @@ static bool PeekImageSize(const std::vector<uint8_t> &bytes, int *w, int *h) {
         if (iw && ih && iw < 65536 && ih < 65536) { *w = (int)iw; *h = (int)ih; return true; }
         return false;
     }
+    // TGA: 18-byte header, little-endian width/height at 12/14.
+    if (bytes.size() >= 18) {
+        const int id_len = p[0];
+        const int cmap = p[1];
+        const int type = p[2];
+        const int tw = (int)((uint32_t)p[12] | ((uint32_t)p[13] << 8));
+        const int th = (int)((uint32_t)p[14] | ((uint32_t)p[15] << 8));
+        const size_t header = 18u + (size_t)id_len + (cmap ? (size_t)(p[5] | (p[6] << 8)) * ((p[7] + 7) / 8) : 0);
+        if ((type == 2 || type == 3) && tw > 0 && th > 0 && header < bytes.size()) {
+            *w = tw; *h = th;
+            return true;
+        }
+    }
     // BMP: BITMAPINFOHEADER (or v4/v5) at offset 14.
     if (p[0] == 'B' && p[1] == 'M' && bytes.size() >= 26) {
         const int32_t bw = (int32_t)((uint32_t)p[18] | ((uint32_t)p[19] << 8) | ((uint32_t)p[20] << 16) | ((uint32_t)p[21] << 24));
@@ -1670,7 +1697,18 @@ bool Compositor::AttachDecoded(const std::string &id, const std::string &file, i
         if (l.texture) glDeleteTextures(1, &l.texture);
         l.texture = tex;
         l.tex_w = w; l.tex_h = h;
+        // A placeholder created before the decode only knows the size if the
+        // header was peekable (PNG/BMP/JPEG). For other formats (TGA, WebP…)
+        // the layer waited with w/h 0, and a zero-size quad draws nothing, so
+        // adopt the decoded size now — unless the script set one explicitly.
+        if (l.w <= 0) l.w = (float)w;
+        if (l.h <= 0) l.h = (float)h;
         l.source_file = file;
+        if (!l.pending_clip.empty()) {
+            const std::string clip = std::move(l.pending_clip);
+            l.pending_clip.clear();
+            SetProps(id, {{"clip", clip}});
+        }
         return true;
     }
     // The layer is gone: a lyc followed by a lydel in the same frame tears the
@@ -2538,11 +2576,18 @@ void Compositor::SetProps(const std::string &id,
                 // "x,y,w,h" → normalized UV crop
                 int cx = 0, cy = 0, cw = 0, chh = 0;
                 if (std::sscanf(kv.second.c_str(), "%d,%d,%d,%d", &cx, &cy, &cw, &chh) == 4 &&
-                    l.effect.intermediate==0 && l.tex_w > 0 && l.tex_h > 0 && cw > 0 && chh > 0) {
-                    l.u0 = (float)cx / l.tex_w;      l.v0 = (float)cy / l.tex_h;
-                    l.u1 = (float)(cx + cw) / l.tex_w; l.v1 = (float)(cy + chh) / l.tex_h;
-                    l.w = (float)cw;   // clip defines the displayed sub-image size
-                    l.h = (float)chh;
+                    l.effect.intermediate==0 && cw > 0 && chh > 0) {
+                    if (l.tex_w > 0 && l.tex_h > 0) {
+                        l.pending_clip.clear();
+                        l.u0 = (float)cx / l.tex_w;      l.v0 = (float)cy / l.tex_h;
+                        l.u1 = (float)(cx + cw) / l.tex_w; l.v1 = (float)(cy + chh) / l.tex_h;
+                        l.w = (float)cw;   // clip defines the displayed sub-image size
+                        l.h = (float)chh;
+                    } else {
+                        // No image yet (a format whose header we cannot peek):
+                        // remember it so the decoded size can apply the crop.
+                        l.pending_clip = kv.second;
+                    }
                 }
             }
         }

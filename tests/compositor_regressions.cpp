@@ -275,12 +275,23 @@ int main() {
     Check(c.SetText("2","AA\nAA",10,0xffffff,30,
         {{"align","center"},{"outline","1"},{"outlinecolor","0x000000"}}),"rasterize aligned outlined multiline text");
     c.SetProps("2",{{"left","0"},{"top","0"}});c.Draw();
-    auto left=At(2,4), edge=At(8,4), fill=At(10,4), second=At(10,14);
+    auto left=At(2,4);
     Check(left[0]==0 && left[2]==255,"center alignment retains left margin");
+    // Sample from the laid-out glyph rather than fixed coordinates: the
+    // effect (outline) padding is part of the advance and the cell since the
+    // text metrics were aligned with the original, so the glyph sits a couple
+    // of pixels left of where this check was first written.
+    const auto& outlined=c.Layers().back().glyphs;
+    Check(outlined.size()==4,"outlined multiline text lays out four glyphs");
+    const int ox=int(outlined[0].x), oy=int(outlined[0].y);
+    const int ow=int(outlined[0].w), oh=int(outlined[0].h);
+    auto edge=At(ox, oy+oh/2);
+    auto fill=At(ox+ow/2, oy+oh/2);
+    auto second=At(ox+ow/2, int(outlined[2].y)+oh/2);
+    auto outline_gap=At(ox+ow/2, oy+oh+1);
     Check(edge[0]==0 && edge[2]==0,"outline darkens the border");
     Check(fill[0]==255 && fill[2]==255,"glyph uses em-sized fill");
     Check(second[0]==255 && second[2]==255,"explicit newline places a second line");
-    auto outline_gap=At(10,12);
     Check(outline_gap[0]==0 && outline_gap[2]==255,
           "outlined row height reserves effect padding between lines");
     Check(c.SetText("2","A\nA",10,0xffffff,30,
@@ -1613,6 +1624,9 @@ int main() {
         Check(bg_restored.x>59.9f && bg_restored.x<60.1f,
               "infinite yoyo resumes at the original cycle endpoint");
         scene.Update(1750);
+        // Decoded images attach at Draw (parallel decode is the default), so
+        // inspect the layer after a frame, as the game does.
+        scene.Draw();
         const auto cursor_it=std::find_if(scene.Layers().begin(),scene.Layers().end(),
                                           [](const auto& layer){return layer.id=="cursor";});
         Check(cursor_it!=scene.Layers().end(),"restored cursor exists");
@@ -1636,6 +1650,7 @@ int main() {
         scene.SetAnimeFrame("finished","add","small.tga",500,1,{{"clip","8,0,4,4"}},2000);
         scene.SetAnimeFrame("finished","end","",500,1,{},2000);
         scene.Update(2500);
+        scene.Draw();
         Check(scene.CaptureScene(commands,error),"capture completed finite anime");
         Check(scene.RestoreScene(commands,error),"restore completed finite anime");
         const auto finished_it=std::find_if(scene.Layers().begin(),scene.Layers().end(),

@@ -58,6 +58,9 @@ struct Layer {
     bool message_overlay = false; // chgmsg layered=0: outside the scene's ID order
     int z = 0;                 // higher = closer to viewer (ID leading number)
     float u0 = 0, v0 = 0, u1 = 1, v1 = 1;  // clip region (normalized UV)
+    // [lyprop clip] seen before the image decoded (format without a
+    // peekable header): applied when the texture lands.
+    std::string pending_clip;
     float ax = 0, ay = 0;      // anchor point within the image
     float sx = 1.0f, sy = 1.0f; // xscale/yscale (lyprop percent / 100), pivot = anchor
     float rotate = 0;          // clockwise degrees in the y-down stage
@@ -98,6 +101,10 @@ struct Layer {
 
 class Compositor {
 public:
+    // Threads must be joined before the members die: a joinable std::thread
+    // terminates the process in its destructor. Shutdown() does this too, but
+    // embedded hosts (and tests) may simply drop the object.
+    ~Compositor();
     void Init(int stage_w, int stage_h);   // stage resolution from system.ini
     void Shutdown();
 
