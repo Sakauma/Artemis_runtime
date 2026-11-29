@@ -505,6 +505,20 @@ int main() {
         cs.RunEnterFrame();
     }
 
+    // ---- os.execute() is the "shell exists" probe -----------------------
+    {
+        artc::LuaEngine se;
+        Check(se.Init(&packs, ini, "windows", 1280, 720), "lua init for os probe");
+        Check(se.DoString("assert(os and type(os.execute) == 'function' and os.execute() == 1, "
+                          "'os=' .. tostring(os) .. ' exec=' .. tostring(os and os.execute))",
+                          "os-probe"),
+              "os.execute() answers the bare probe with 1");
+        Check(se.DoString("local ok, err = os.execute('echo hi'); "
+                          "assert(ok == nil and type(err) == 'string', 'ok=' .. tostring(ok))",
+                          "os-block"),
+              "os.execute(cmd) stays disabled");
+    }
+
     // ---- var: window state queries and unknown systems -----------------
     {
         artc::LuaEngine vr;
