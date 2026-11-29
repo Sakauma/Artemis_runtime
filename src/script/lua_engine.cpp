@@ -768,9 +768,19 @@ bool LuaEngine::RunEnterFrame() {
     if (compositor_) {
         for (const auto &tw : compositor_->TakeFinishedTweens()) {
             if (!tw.handler.empty()) {
-                std::vector<std::pair<std::string, std::string>> attrs{
-                    {"id", tw.id}, {"param", tw.param}};
-                if (!tw.function.empty()) attrs.push_back({"function", tw.function});
+                // The event carries the whole tag table (adv_mw's glyph_anime
+                // reads c/max/max2/name/time2), with id/param/function forced
+                // to their effective values.
+                std::vector<std::pair<std::string, std::string>> attrs(tw.attrs.begin(),
+                                                                      tw.attrs.end());
+                auto put = [&](const char *key, const std::string &value) {
+                    for (auto &kv : attrs)
+                        if (kv.first == key) { kv.second = value; return; }
+                    attrs.emplace_back(key, value);
+                };
+                put("id", tw.id);
+                put("param", tw.param);
+                put("function", tw.function);
                 CallEvent(tw.handler == "calllua" ? tw.function : tw.handler, attrs,
                           false);
             } else if (!tw.file.empty() || !tw.label.empty()) {
@@ -780,6 +790,7 @@ bool LuaEngine::RunEnterFrame() {
         }
     }
     if (sounds_) sounds_->Update(NowMs());
+    PollControlSkip();
     UpdateMouseAutohide();
     UpdateVideos();
     UpdateEmotes();
@@ -2113,11 +2124,38 @@ void LuaEngine::SetAutoMode(bool enabled) {
     if (script_runner_) script_runner_->EndEvent(token);
 }
 
+void LuaEngine::FireTagEvent(const char *kind, const char *native_key,
+                             const std::vector<std::pair<std::string, std::string>> &attrs) {
+    // The framework's event filter may claim the event (its
+    // setoncontrolskipin handler sets flg.skip and returns 1); otherwise the
+    // handler registered by [seton…] runs.
+    if (!FilterEvent(kind, attrs)) return;
+    FireNamedEvent(native_key);
+}
+
 void LuaEngine::SetCommandSkip(bool on) {
     const bool was = sysvals_["status.commandskip"] == "1";
     sysvals_["status.commandskip"] = on ? "1" : "0";
-    if (!on) sysvals_["status.controlskip"] = "0";
-    if (was != on) FireNamedEvent(on ? "oncommandskipin" : "oncommandskipout");
+    if (was == on) return;
+    FireTagEvent(on ? "setoncommandskipin" : "setoncommandskipout",
+                 on ? "oncommandskipin" : "oncommandskipout", {});
+}
+
+void LuaEngine::PollControlSkip() {
+    const auto role = key_roles_.find(14);
+    bool held = false;
+    if (role != key_roles_.end())
+        for (int key : role->second)
+            if (input_.Query(key, InputState::Down)) { held = true; break; }
+    if (held == control_skip_) return;
+    control_skip_ = held;
+    sysvals_["status.controlskip"] = held ? "1" : "0";
+    const int key = (!held || role == key_roles_.end() || role->second.empty())
+                        ? 0 : *role->second.begin();
+    std::vector<std::pair<std::string, std::string>> attrs{
+        {"key", std::to_string(key)}};
+    FireTagEvent(held ? "setoncontrolskipin" : "setoncontrolskipout",
+                 held ? "oncontrolskipin" : "oncontrolskipout", attrs);
 }
 
 void LuaEngine::FireNamedEvent(const std::string &key) {

@@ -31,7 +31,7 @@ bool LuaEngine::TagVideo(const std::string &tag, TagAttrs &m) {
     const std::string id = fullscreen ? "2147483647.artc_movie" : m["id"];
     // Full-screen playback is skipped entirely while the engine is skipping
     // (0x1400e46c2): a fast-forward must not block on a movie.
-    if (fullscreen && skip_allowed_ && skip_mode_) return true;
+    if (fullscreen && EngineSkipping()) return true;
     auto loop_of = [&](const char *name) {
         const auto it = m.find(name);
         if (it == m.end() || it->second.empty()) return false;
@@ -91,7 +91,7 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
     // (0x1400cc0b1). Only `input=1` is click-skippable; 2/0/absent are not
     // (0x1400cc57c: the tail passes 1 only for "1", otherwise 4).
     const std::string in = m["input"];
-    if (in == "2" && skip_allowed_ && skip_mode_) return true;
+    if (in == "2" && EngineSkipping()) return true;
     const bool click_skip = in == "1";
     // [wait video=…] — higher priority than scenario/time: hold until that
     // movie instance ends (0x1400cc358). A name with no live instance

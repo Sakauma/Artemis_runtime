@@ -361,8 +361,9 @@ int main() {
         tw.RunEnterFrame();
         Check(!comp.GetLayerInfo("tmp").found, "delete=1 removed the layer");
         // handler=calllua must reach the Lua function with the tween's attrs.
-        Check(tw.DoString("tweenDone = nil\n"
-                          "function onTweenDone(e, p) tweenDone = p.id end",
+        Check(tw.DoString("tweenDone = nil; tweenExtra = nil\n"
+                          "function onTweenDone(e, p) tweenDone = p.id; "
+                          "tweenExtra = p.c end",
                           "define-tween-handler"),
               "define the completion handler");
         Check(tw.DispatchTag("lyc", {{"id", "tmp2"}, {"width", "4"},
@@ -372,7 +373,7 @@ int main() {
         Check(tw.DispatchTag("lytween", {{"id", "tmp2"}, {"param", "alpha"},
                                          {"from", "255"}, {"to", "0"},
                                          {"time", "0"}, {"handler", "calllua"},
-                                         {"function", "onTweenDone"}},
+                                         {"function", "onTweenDone"}, {"c", "17"}},
                              false),
               "lytween with a handler dispatches");
         comp.Update(2000.0);
@@ -380,6 +381,9 @@ int main() {
         Check(tw.DoString("assert(tweenDone == 'tmp2', 'done=' .. tostring(tweenDone))",
                           "check-tween-handler"),
               "the completion handler ran with the tween's id");
+        Check(tw.DoString("assert(tweenExtra == '17', 'c=' .. tostring(tweenExtra))",
+                          "check-tween-extra"),
+              "the completion event carries the whole tag table");
         // lytweendel cancels through the same path that fires the completion.
         Check(tw.DoString("tweenDone = nil", "reset-tween-handler"), "reset marker");
         Check(tw.DispatchTag("lyc", {{"id", "tmp3"}, {"width", "4"},
@@ -446,6 +450,80 @@ int main() {
         Check(au.DispatchTag("seplay", {{"id", "7"}, {"file", ":se/z.ogg"}}, false),
               "seplay without loop");
         Check(!out.last_loop, "SE defaults to one-shot");
+    }
+
+    // ---- control skip: role-14 keys held ------------------------------
+    // keyconfig role=14 names the ctrl-skip keys; while one is held the engine
+    // publishes s.status.controlskip and fires setoncontrolskipin/out (the
+    // framework's event filter turns that into flg.skip).
+    {
+        SilentAudio out;
+        artc::AudioChannels snd(out);
+        artc::LuaEngine cs;
+        Check(cs.Init(&packs, ini, "windows", 1280, 720, nullptr, &out, &snd),
+              "lua init for control skip");
+        Check(cs.DoString("ctrlEvents = {};\n"
+                          "function onCtrlIn(e, p) ctrlEvents[#ctrlEvents+1] = 'in' end\n"
+                          "function onCtrlOut(e, p) ctrlEvents[#ctrlEvents+1] = 'out' end",
+                          "ctrl-handlers"), "define ctrl-skip handlers");
+        Check(cs.DispatchTag("setoncontrolskipin", {{"handler", "calllua"},
+                                                    {"function", "onCtrlIn"}}, false),
+              "register controlskipin");
+        Check(cs.DispatchTag("setoncontrolskipout", {{"handler", "calllua"},
+                                                     {"function", "onCtrlOut"}}, false),
+              "register controlskipout");
+        Check(cs.DispatchTag("keyconfig", {{"role", "14"}, {"keys", "17"}}, false),
+              "bind the ctrl key");
+        cs.PushKeyDown(17);
+        cs.RunEnterFrame();
+        Check(cs.DoString("assert(#ctrlEvents == 1 and ctrlEvents[1] == 'in', "
+                          "'n=' .. #ctrlEvents)", "ctrl-in"), "holding the key enters control skip");
+        Check(cs.DoString("assert(e:var('s.status.controlskip') == '1', "
+                          "'v=' .. tostring(e:var('s.status.controlskip')))", "ctrl-var"),
+              "s.status.controlskip is published");
+        // While control-skipping, a skippable SE is dropped.
+        Check(cs.DispatchTag("seplay", {{"id", "11"}, {"file", ":se/x.ogg"},
+                                        {"skippable", "1"}, {"time", "0"}}, false),
+              "skippable SE while ctrl-skipping");
+        Check(!snd.IsPlaying("11"), "control skip drops skippable SE");
+        cs.PushKeyUp(17);
+        cs.RunEnterFrame();
+        Check(cs.DoString("assert(#ctrlEvents == 2 and ctrlEvents[2] == 'out', "
+                          "'n=' .. #ctrlEvents)", "ctrl-out"), "releasing the key leaves control skip");
+        Check(cs.DoString("assert(e:var('s.status.controlskip') == '0', 'v=' .. "
+                          "tostring(e:var('s.status.controlskip')))", "ctrl-var-off"),
+              "s.status.controlskip clears");
+        // A keyconfig without role is a no-op (the original reports an error).
+        Check(cs.DispatchTag("keyconfig", {{"keys", "1"}}, false), "keyconfig without role");
+        Check(cs.DispatchTag("keyconfig", {{"role", "14"}, {"keys", "17"}}, false),
+              "the role-14 binding survived the bad tag");
+        cs.PushKeyDown(17);
+        cs.RunEnterFrame();
+        Check(cs.DoString("assert(#ctrlEvents == 3)", "ctrl-survived"),
+              "a keyconfig without role does not clear the binding");
+        cs.PushKeyUp(17);
+        cs.RunEnterFrame();
+    }
+
+    // ---- var: window state queries and unknown systems -----------------
+    {
+        artc::LuaEngine vr;
+        Check(vr.Init(&packs, ini, "windows", 1280, 720), "lua init for var");
+        vr.SetWindowStateHandler([](const std::string &what) -> std::string {
+            return what == "fullscreen" ? "1" : "0";
+        });
+        Check(vr.DoString("e:tag{'var', name='t.fs', system='fullscreen'};"
+                          "e:tag{'var', name='t.mn', system='minimize'}",
+                          "window-state-vars"), "query the window state");
+        Check(vr.DoString("assert(e:var('t.fs') == '1' and e:var('t.mn') == '0', "
+                          "'fs=' .. tostring(e:var('t.fs')))", "window-state-check"),
+              "fullscreen/minimize report the host state");
+        Check(vr.DoString("e:tag{'var', name='t.keep', data='K'};"
+                          "e:tag{'var', name='t.keep', system='nosuchsystem'}",
+                          "unknown-system"), "run an unknown system command");
+        Check(vr.DoString("assert(e:var('t.keep') == 'K', 'v=' .. tostring(e:var('t.keep')))",
+                          "unknown-system-check"),
+              "an unknown system command leaves the variable alone");
     }
 
     // ---- mouse autohide: idle timeout hides, activity shows ------------

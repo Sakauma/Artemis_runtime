@@ -466,9 +466,20 @@ private:
     void AdvanceByInput();
     void SetAutoMode(bool enabled);
     void FireNamedEvent(const std::string &key);
+    // Engine → script events go through the framework's event filter first
+    // (kind = the seton* tag name), then the registered handler.
+    void FireTagEvent(const char *kind, const char *native_key,
+                      const std::vector<std::pair<std::string, std::string>> &attrs);
     // Command-skip state: publishes s.status.commandskip and fires
     // [setoncommandskipin]/[deloncommandskipin] on an actual transition.
     void SetCommandSkip(bool on);
+    // Control skip ([keyconfig role=14] keys, held): publishes
+    // s.status.controlskip and fires setoncontrolskipin/out; while active the
+    // engine counts as skipping for video/sound/wait gates.
+    void PollControlSkip();
+    bool EngineSkipping() const {
+        return control_skip_ || (skip_allowed_ && skip_mode_);
+    }
     void UpdateVideos();
     void UpdateEmotes();
     // e:createEmoteLayer{...} / e:getEmoteLayer(id) / e:getEmoteVersion()
@@ -672,11 +683,13 @@ private:
     std::function<void(const std::string &)> stop_handler_;
     std::function<void(const std::string &)> browser_handler_;  // [openbrowser]
     std::function<void(const std::string &)> window_command_handler_;
+    std::function<std::string(const std::string &)> window_state_handler_;
     std::set<std::string> callnative_seen_;   // module!method already reported
     int autosave_state_ = 0;                  // [autosave allow=0|1|2]
     bool skip_allowed_ = true;                // [skip allow=0] (default on)
     bool skip_mode_ = false;                  // skip actually engaged (allow=1
                                               // / exec skip mode=1)
+    bool control_skip_ = false;               // role-14 keys held (ctrlskip)
     bool skip_unread_ = false;                // [skip unread=1]
     bool transition_input_block_ = false;      // [trans input=0]: the next wait
                                                // cannot be skipped by a tap
@@ -725,6 +738,11 @@ public:
     // [avoid]: the host calls this when the app becomes inactive/active; a
     // title that never sends [avoid] has no overlay file and this is a no-op.
     void SetAvoid(bool on);
+    // [var system=fullscreen|minimize] asks the host for the real window state
+    // ("1"/"0"); without a handler the engine reports "0".
+    void SetWindowStateHandler(std::function<std::string(const std::string &)> cb) {
+        window_state_handler_ = std::move(cb);
+    }
     bool AvoidActive() const { return avoid_on_; }
     // Window-button events (close=0, maximize/restore=1, minimize=2): fires the
     // [setonwindowbutton button=N] handler, applies the [avoid] windowbutton

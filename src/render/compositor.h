@@ -448,6 +448,9 @@ public:
     struct TweenCompletion {
         std::string id, param, handler, function, file, label;
         bool delete_layer = false;
+        // The whole tween tag table: the completion event carries every
+        // attribute (adv_mw's glyph_anime reads c/max/name/time2).
+        std::map<std::string, std::string> attrs;
     };
     std::vector<TweenCompletion> TakeFinishedTweens();
     // All active animation time for host redraw gating, including infinity
@@ -562,6 +565,7 @@ private:
         // which removes the layer when the tween ends.
         bool delete_layer = false;
         std::string handler, function, file, label;
+        std::map<std::string, std::string> attrs;   // the tag table for completion
         double Duration() const;
         float FinalValue() const;
     };

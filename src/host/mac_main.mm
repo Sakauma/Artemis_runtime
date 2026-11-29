@@ -245,6 +245,17 @@ struct Engine {
                 [g_main_window setTitle:title ?: AppNameString()];
             }
         });
+        // [var system=fullscreen|minimize] — report the real window state so
+        // func.lua's fullscreen_on/off only toggles when it actually differs.
+        ctx->lua().SetWindowStateHandler([](const std::string &what) -> std::string {
+            if (!g_main_window) return "0";
+            bool on = false;
+            if (what == "fullscreen")
+                on = ([g_main_window styleMask] & NSWindowStyleMaskFullScreen) != 0;
+            else if (what == "minimize")
+                on = [g_main_window isMiniaturized];
+            return on ? "1" : "0";
+        });
         ctx->lua().SetCursorHandler([](bool hidden) {
             if (hidden == g_cursor_hidden) return;
             g_cursor_hidden = hidden;

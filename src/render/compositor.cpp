@@ -970,6 +970,7 @@ void Compositor::AddTween(const std::string &id,
     Tween tw;
     tw.id = id;
     tw.param = param;
+    tw.attrs = attrs;
     tw.time_ms = std::max(0.0f, ToF(get("time"), 0));
     tw.delay_ms = std::max(0.0f, ToF(get("delay"), 0));
     const int loop = static_cast<int>(ToF(get("loop"), 0));
@@ -1076,6 +1077,7 @@ void Compositor::DeleteTweens(const std::string &id) {
                 done.file = it->file;
                 done.label = it->label;
                 done.delete_layer = it->delete_layer;
+                done.attrs = it->attrs;
                 finished_tweens_.push_back(std::move(done));
             }
             it = tweens_.erase(it);
@@ -1193,6 +1195,7 @@ bool Compositor::Update(double now_ms) {
                 done.file = tw.file;
                 done.label = tw.label;
                 done.delete_layer = tw.delete_layer;
+                done.attrs = tw.attrs;
                 finished_tweens_.push_back(std::move(done));
             }
             it = tweens_.erase(it);

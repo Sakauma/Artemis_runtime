@@ -118,6 +118,13 @@ bool LuaEngine::TagMouse(const std::string &tag, TagAttrs &m) {
 }
 
 bool LuaEngine::TagKeyConfig(const std::string &tag, TagAttrs &m) {
+    // A missing role is a script error in the original (「roleパラメータが
+    // 必要です。」, 0x1400c9a4f) and the tag is a no-op — it must not clear the
+    // click keys by silently acting as role 0.
+    if (!m.count("role") || m["role"].empty()) {
+        Log(kLogError, "keyconfig: role attribute required");
+        return true;
+    }
     auto& keys=key_roles_[std::atoi(m["role"].c_str())];
     keys.clear();
     const auto& list=m["keys"];

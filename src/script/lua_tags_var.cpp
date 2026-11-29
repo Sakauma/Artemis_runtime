@@ -101,7 +101,10 @@ bool LuaEngine::TagVarRaw(lua_State *L) {
         } else if (S == "url_decode") {
             vars_[name] = UrlDecode(rfield("source"));
         } else if (S == "fullscreen" || S == "minimize") {
-            vars_[name] = "0";
+            // Real window state, not a constant: func.lua's fullscreen_on/off
+            // otherwise toggles unconditionally (0x1400e7a1c / 0x1400e7ab4).
+            const std::string state = window_state_handler_ ? window_state_handler_(S) : "0";
+            vars_[name] = state == "1" ? "1" : "0";
         } else if (S == "screen_width") {
             vars_[name] = sysvals_.count("screen_width")
                                 ? sysvals_["screen_width"] : "1280";
@@ -137,6 +140,13 @@ bool LuaEngine::TagVarRaw(lua_State *L) {
                     {"hour",date.tm_hour},{"minute",date.tm_min},{"second",date.tm_sec}})
                     vars_[prefix+field.first]=std::to_string(field.second);
             } else Log(kLogError,"date: local wall clock conversion failed");
+        } else if (std::string(sys) == "get_message_layer_width") {
+            // Message-layer rendered width (the widest line of its text
+            // surface). line.lua/sm.lua lay stamps out with w,h.
+            int width = 0;
+            if (compositor_ && !msg_layer_.empty())
+                width = static_cast<int>(compositor_->GetLayerInfo(msg_layer_).width);
+            vars_[name] = std::to_string(width);
         } else if (std::string(sys) == "get_message_layer_height") {
             // Framework query (msg/ui.lua uihelp_over): the message
             // layer's content height after font layout — used to center
@@ -217,9 +227,10 @@ bool LuaEngine::TagVarRaw(lua_State *L) {
                 }
             }
         } else {
-            auto it = sysvals_.find(sys);
-            vars_[name] = it == sysvals_.end() ? sys
-                                               : it->second;
+            // Unknown system command: the original jumps to the end and
+            // writes nothing (0x1400e9b75); a known sysval is passed through.
+            const auto it = sysvals_.find(sys);
+            if (it != sysvals_.end()) vars_[name] = it->second;
         }
     }
     lua_pop(L, 2);

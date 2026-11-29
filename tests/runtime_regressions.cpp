@@ -744,6 +744,16 @@ int main(int argc, char** argv) {
     const auto homed = compositor.GetLayerInfo("1.92");
     Check(homed.found && (homed.left != 5 || homed.top != 6),
           "homing moves the placed glyph to the text pen");
+    // [var system=get_message_layer_width] — line.lua/sm.lua lay stamps out
+    // with the message layer's rendered text width.
+    Check(events.DoString("e:tag{'chgmsg', id='dialogue'}; "
+        "e:tag{'print', data='AAAA'}; "
+        "e:tag{'var', name='t.mw', system='get_message_layer_width'}; "
+        "e:tag{'/chgmsg'}", "message width query"), "message layer width query");
+    Check(events.DoString("assert(tonumber(e:var('t.mw')) > 0, "
+                          "'w=' .. tostring(e:var('t.mw')))", "message width positive"),
+          "the message layer width is the rendered text width");
+
     Check(events.DoString("calls=0; function button(e,p) calls=calls+1 end; "
                           "e:setEventFilter(function(e,kind,p) return 1 end); "
                           "e:tag{'lyevent',id='500.1',type='click',handler='calllua',['function']='button'}",

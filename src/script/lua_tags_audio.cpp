@@ -44,7 +44,7 @@ bool LuaEngine::TagAudio(const std::string &tag, TagAttrs &m) {
     if (play) {
         // [seplay skippable=1] — a fast-forward skips it entirely rather than
         // firing every voice's sound effect (0x1400e35ba).
-        if (op == "seplay" && skip_allowed_ && skip_mode_) {
+        if (op == "seplay" && EngineSkipping()) {
             const auto sk = m.find("skippable");
             if (sk != m.end() && sk->second != "0") return true;
         }
