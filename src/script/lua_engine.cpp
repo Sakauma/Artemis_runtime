@@ -2099,6 +2099,13 @@ void LuaEngine::SetAutoMode(bool enabled) {
     if (script_runner_) script_runner_->EndEvent(token);
 }
 
+void LuaEngine::SetCommandSkip(bool on) {
+    const bool was = sysvals_["status.commandskip"] == "1";
+    sysvals_["status.commandskip"] = on ? "1" : "0";
+    if (!on) sysvals_["status.controlskip"] = "0";
+    if (was != on) FireNamedEvent(on ? "oncommandskipin" : "oncommandskipout");
+}
+
 void LuaEngine::FireNamedEvent(const std::string &key) {
     const auto it = named_events_.find(key);
     if (it == named_events_.end()) return;

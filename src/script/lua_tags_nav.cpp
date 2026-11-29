@@ -349,10 +349,11 @@ bool LuaEngine::TagSkip(const std::string &tag, TagAttrs &m) {
     const auto off = [](const std::string &v) { return v.size() == 1 && v[0] == '0'; };
     if (m.count("allow")) skip_allowed_ = !off(m.at("allow"));
     if (m.count("unread")) skip_unread_ = !off(m.at("unread"));
-    if (m.count("allow")) skip_mode_ = skip_allowed_;
-    if (!skip_allowed_) {
-        sysvals_["status.commandskip"] = "0";
-        sysvals_["status.controlskip"] = "0";
+    if (m.count("allow")) {
+        skip_mode_ = skip_allowed_;
+        // The engine publishes the command-skip state and fires the
+        // [setoncommandskipin/out] events on a real transition.
+        SetCommandSkip(skip_allowed_);
     }
     return true;
 }

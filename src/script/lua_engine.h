@@ -462,6 +462,9 @@ private:
     void AdvanceByInput();
     void SetAutoMode(bool enabled);
     void FireNamedEvent(const std::string &key);
+    // Command-skip state: publishes s.status.commandskip and fires
+    // [setoncommandskipin]/[deloncommandskipin] on an actual transition.
+    void SetCommandSkip(bool on);
     void UpdateVideos();
     void UpdateEmotes();
     // e:createEmoteLayer{...} / e:getEmoteLayer(id) / e:getEmoteVersion()

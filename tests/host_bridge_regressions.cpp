@@ -427,6 +427,43 @@ int main() {
               "the empty-stack /chgmsg kept the current layer");
     }
 
+    // ---- command-skip: status variable and setoncommandskipin/out -------
+    // The original publishes s.status.commandskip and fires the registered
+    // events on a real transition (the framework's UI listens for them).
+    {
+        artc::LuaEngine sk;
+        Check(sk.Init(&packs, ini, "windows", 1280, 720), "lua init for skip events");
+        Check(sk.DoString("skipEvents = {};\n"
+                          "function onSkipIn(e, p) skipEvents[#skipEvents+1] = 'in' end\n"
+                          "function onSkipOut(e, p) skipEvents[#skipEvents+1] = 'out' end",
+                          "skip-handlers"), "define the skip handlers");
+        Check(sk.DispatchTag("setoncommandskipin", {{"handler", "calllua"},
+                                                    {"function", "onSkipIn"}}, false),
+              "register commandskipin");
+        Check(sk.DispatchTag("setoncommandskipout", {{"handler", "calllua"},
+                                                     {"function", "onSkipOut"}}, false),
+              "register commandskipout");
+        Check(sk.DispatchTag("skip", {{"allow", "1"}}, false), "skip on");
+        Check(sk.DoString("assert(#skipEvents == 1 and skipEvents[1] == 'in', "
+                          "'n=' .. #skipEvents)", "check-skip-in"),
+              "commandskipin fires when skipping starts");
+        Check(sk.DispatchTag("skip", {{"allow", "1"}}, false), "skip on again");
+        Check(sk.DoString("assert(#skipEvents == 1, 'n=' .. #skipEvents)", "check-skip-dup"),
+              "a redundant allow=1 does not refire");
+        Check(sk.DoString("assert(e:var('s.status.commandskip') == '1', 'v=' .. "
+                          "tostring(e:var('s.status.commandskip')))", "skip-var"),
+              "s.status.commandskip is published");
+        Check(sk.DispatchTag("skip", {{"allow", "0"}}, false), "skip off");
+        Check(sk.DoString("assert(#skipEvents == 2 and skipEvents[2] == 'out', "
+                          "'n=' .. #skipEvents)", "check-skip-out"),
+              "commandskipout fires when skipping stops");
+        Check(sk.DispatchTag("exec", {{"command", "skip"}, {"mode", "1"}}, false),
+              "exec skip on");
+        Check(sk.DoString("assert(#skipEvents == 3 and skipEvents[3] == 'in', "
+                          "'n=' .. #skipEvents)", "check-exec-skip-in"),
+              "exec skip fires commandskipin");
+    }
+
     // ---- windowbutton events: per-button registration and dispatch ------
     // The original registers one [setonwindowbutton] event per `button` and
     // calls it when the OS reports the window button (0 close, 1 restore,

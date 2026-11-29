@@ -53,12 +53,7 @@ bool LuaEngine::TagExecAutoMode(const std::string &tag, TagAttrs &m) {
                                : !(mode->second.size() == 1 && mode->second[0] == '0');
         skip_allowed_ = allow;
         skip_mode_ = allow;
-        if (!allow) {
-            sysvals_["status.commandskip"] = "0";
-            sysvals_["status.controlskip"] = "0";
-        } else {
-            sysvals_["status.commandskip"] = "1";
-        }
+        SetCommandSkip(allow);
         return true;
     }
     // Window/system commands (fullscreen/hide/minimize/rclick/backlog) are
