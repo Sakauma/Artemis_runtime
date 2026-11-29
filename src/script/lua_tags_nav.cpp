@@ -298,7 +298,13 @@ bool LuaEngine::TagSaveSs(const std::string &tag, TagAttrs &m) {
         const int n=std::atoi(p->second.c_str());
         return n>0 && n<=8192 ? n : 0;
     };
-    const int width=dimension("width",save_image_.width),height=dimension("height",save_image_.height);
+    // Missing width/height fall back to the engine window/stage size (the
+    // original reads the window object's +0x108/+0x10c), not to the raw
+    // captured pixels: with ARTC_RENDER_SCALE>1 the capture is supersampled
+    // but the save thumbnail keeps the game/window dimensions.
+    const int default_w = compositor_ ? compositor_->StageWidth() : save_image_.width;
+    const int default_h = compositor_ ? compositor_->StageHeight() : save_image_.height;
+    const int width=dimension("width",default_w),height=dimension("height",default_h);
     const auto path=SavePath(save_dir_,file);std::vector<uint8_t> png;
     if(path.empty() || !save_image_.EncodePng(width,height,png) || !WriteSaveFile(path,png))
         Log(kLogError,"savess: cannot save scene thumbnail "+file);

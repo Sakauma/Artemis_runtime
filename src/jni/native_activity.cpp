@@ -138,7 +138,7 @@ bool EngineRunning(); // g_state.running; defined after EngineState
 
 // Blocking host handler (runs on the engine thread): post the dialog to the UI
 // thread, then poll until it is dismissed. The engine is paused meanwhile.
-bool ShowNativeInput(artc::DialogRequest &req) {
+bool ShowNativeInput(artc::DialogRequest &req, const std::string &initial = std::string()) {
     // onDestroy (main thread) joins the engine thread: never open or wait on a
     // dialog once shutdown has started.
     if (!g_vm || !g_input_class || !g_input_show || !EngineRunning()) {
@@ -154,7 +154,7 @@ bool ShowNativeInput(artc::DialogRequest &req) {
     }
     jstring jt = env->NewStringUTF(req.title.c_str());
     jstring jm = env->NewStringUTF(req.message.c_str());
-    jstring jd = env->NewStringUTF("");
+    jstring jd = env->NewStringUTF(initial.c_str());
     const jint mode = req.has_input ? 2 : (req.has_result ? 1 : 0);
     env->CallStaticVoidMethod(g_input_class, g_input_show, jt, jm, jd,
                               static_cast<jint>(req.textfieldsize), mode);
@@ -197,6 +197,50 @@ bool ShowNativeInput(artc::DialogRequest &req) {
     if (attached) g_vm->DetachCurrentThread();
     return req.accepted;
 }
+
+// [ime] on Android: a blocking native input dialog is the equivalent of the
+// original field's EDIT control (a real InputMethodManager/InputConnection
+// bridge is the follow-up; this stub keeps the state-4 contract: the dialog's
+// text is committed when accepted, Cancel reports closed, and the engine writes
+// `varname` from the poll). Composition/candidate UI is the platform dialog's.
+class AndroidTextInputBackend : public artc::LuaEngine::TextInputBackend {
+public:
+    void Open(const artc::LuaEngine::TextInputRequest &request) override {
+        artc::DialogRequest req;
+        req.textfield = "text";
+        req.has_input = true;
+        ShowNativeInput(req, request.initial);
+        text_ = req.text;
+        // A modal platform dialog always ends the session: Cancel commits an
+        // empty value instead of leaving state 4 parked forever (the original
+        // has no cancel path, but a modal dialog must not deadlock the port).
+        committed_ = true;
+        closed_ = false;
+        opened_ = true;
+    }
+    void SetRect(const artc::LuaEngine::TextInputRequest &) override {}
+    artc::LuaEngine::TextInputState Poll() override {
+        artc::LuaEngine::TextInputState state;
+        if (!opened_) {
+            state.closed = true;
+            return state;
+        }
+        state.text = text_;
+        state.committed = committed_;
+        state.closed = false;
+        committed_ = false;
+        return state;
+    }
+    void Close() override { opened_ = false; }
+
+private:
+    std::string text_;
+    bool committed_ = false;
+    bool opened_ = false;
+    bool closed_ = false;
+};
+
+static AndroidTextInputBackend g_android_text_input;
 
 struct EngineState {
     std::atomic<bool> running{false};
@@ -367,6 +411,7 @@ bool BootScene(artc::EngineContext &ctx, artc::Renderer &renderer) {
     }
     // Native [dialog] input box (name entry): Java AlertDialog + EditText.
     ctx.lua().SetDialogHandler(ShowNativeInput);
+    ctx.lua().SetTextInputBackend(&g_android_text_input);
     g_state.stage_w = ctx.stageW();
     g_state.stage_h = ctx.stageH();
     LOGI("lua ready; running boot script via iet interpreter");

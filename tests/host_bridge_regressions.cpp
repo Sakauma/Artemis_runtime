@@ -179,6 +179,10 @@ int main() {
             // [debugreload] hot reload: one load-time Lua chunk bumps a global.
             {"reload.iet", "*start\n[lua]\nreload_count = (reload_count or 0) + 1\n"
                            "[/lua]\n[stop]\n"},
+            // [calllua] native lines run through the framework tag filter
+            // before the runner executes them (0x1400c5e75).
+            {"filter.iet", "*start\n[calllua function=\"nativeFn\"]\n"
+                           "[calllua function=\"nativeFn\"]\n[stop]\n"},
         });
         std::ofstream out(pack_path, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char *>(bytes.data()),
@@ -564,6 +568,37 @@ int main() {
               "debugreload with dialog=0");
         Check(dr.DoString("assert(reload_count == 3)", "reload-silent"),
               "dialog=0 still reloads, only the notice is suppressed");
+    }
+
+    // ---- calllua: native runner lines answer the framework tag filter ----
+    // The interpreter filters every tag before the registry/macro dispatch
+    // (0x1400c5e75), including the native calllua fast path.
+    {
+        artc::LuaEngine cf;
+        Check(cf.Init(&packs, ini, "windows", 1280, 720), "lua init for calllua filter");
+        artc::AsbRunner cr;
+        cr.SetPackSource(&packs);
+        cr.SetLuaEngine(&cf);
+        cf.SetScriptRunner(&cr);
+        Check(cf.DoString("nativeCalls=0; filterHits=0; filterName='';"
+                          "function nativeFn(e,p) nativeCalls=nativeCalls+1 end;"
+                          "e:setTagFilter({calllua=function(e,p) "
+                          "filterHits=filterHits+1; filterName=tostring(p['function']); "
+                          "return filterHits==1 and 1 or 0 end})",
+                          "calllua-filter-setup"), "install the calllua tag filter");
+        Check(cr.Jump("filter.iet", "start"), "load the calllua filter script");
+        // The cursor starts on the *start label; the label line is consumed
+        // without a filter pass, like any other label.
+        Check(cr.ExecuteLine(cf), "execute the start label");
+        Check(cr.ExecuteLine(cf), "execute the first calllua line");
+        Check(cf.DoString("assert(filterHits==1 and filterName=='nativeFn' and "
+                          "nativeCalls==0, 'h='..filterHits..' n='..nativeCalls)",
+                          "calllua-filtered"),
+              "the tag filter sees and consumes the native calllua line");
+        Check(cr.ExecuteLine(cf), "execute the second calllua line");
+        Check(cf.DoString("assert(filterHits==2 and nativeCalls==1, "
+                          "'h='..filterHits..' n='..nativeCalls)", "calllua-passed"),
+              "a non-consuming filter lets the native calllua run");
     }
 
     // ---- [stop] with [autosave allow=2] writes the engine autosave ---------

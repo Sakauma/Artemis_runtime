@@ -235,10 +235,10 @@ void LuaEngine::RenderBacklogPage() {
         const unsigned long parsed = std::strtoul(it->second.c_str(), nullptr, 16);
         if (parsed <= 0xffffff) color = static_cast<uint32_t>(parsed);
     }
-    float wrap = info.width > 1 ? info.width : 0;
-    // The three model margins (ctx+0xc0 +0x398/39c/3a0) narrow the text box.
-    const float side = std::max(0.0f, backlog_margin_[0] + backlog_margin_[2]);
-    wrap = wrap > side ? wrap - side : wrap;
+    // The three model margins (ctx+0xc0 +0x398/39c/3a0, top/middle/bottom) are
+    // stored for scripts/hosts but the original's layout use for them was not
+    // fully resolved; the renderer keeps the layer's full text width.
+    const float wrap = info.width > 1 ? info.width : 0;
     compositor_->SetText(backlog_layer_id_, page.text, size, color, wrap, page.font);
     page.has_renderable = true;
 }
