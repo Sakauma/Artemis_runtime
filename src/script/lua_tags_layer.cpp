@@ -140,6 +140,14 @@ bool LuaEngine::TagLyDel(const std::string &tag, TagAttrs &m) {
     // lyevent keep receiving hit-test hits inside the story.
     const std::string lid = m["id"];
     const std::string pre = lid + ".";
+    // A recreated layer is a fresh object: its first [chgmsg] selection must
+    // reset the font state again.
+    for (auto it = font_slots_seen_.begin(); it != font_slots_seen_.end();) {
+        if (*it == lid || it->compare(0, pre.size(), pre) == 0)
+            it = font_slots_seen_.erase(it);
+        else
+            ++it;
+    }
     for(auto it=videos_.begin();it!=videos_.end();) {
         if(it->first==lid || it->first.compare(0,pre.size(),pre)==0) it=videos_.erase(it);
         else ++it;

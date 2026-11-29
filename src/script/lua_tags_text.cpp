@@ -250,6 +250,17 @@ bool LuaEngine::TagChgMsg(const std::string &tag, TagAttrs &m) {
             font_of_[msg_layer_].erase("size");
         }
     }
+    // First selection of this slot: its font stack is empty, so the active
+    // font becomes the global default (0x1400d1eb9). Only meaningful when the
+    // script declared a fontdefault; without one we keep the visible-slot
+    // fallback (documented deviation) instead of resetting to engine defaults.
+    if (!msg_layer_.empty() && font_slots_seen_.insert(msg_layer_).second &&
+        !font_defaults_.empty()) {
+        font_of_[msg_layer_] = font_defaults_;
+        font_base_size_.erase(msg_layer_);
+        font_size_transient_.erase(msg_layer_);
+        font_stack_[msg_layer_].clear();
+    }
     sysvals_["current_message_layer"] = msg_layer_;
     if (const auto layered = m.find("layered"); layered != m.end())
         compositor_->SetMessageLayered(msg_layer_, layered->second != "0");

@@ -750,9 +750,36 @@ int main(int argc, char** argv) {
         "e:tag{'print', data='AAAA'}; "
         "e:tag{'var', name='t.mw', system='get_message_layer_width'}; "
         "e:tag{'/chgmsg'}", "message width query"), "message layer width query");
+    // [var system=get_message_tags] — the framework parses a "font," entry to
+    // recover the message layer's font size (message.lua:640); without it,
+    // r.size is nil and the gaiji offset arithmetic fails.
+    Check(events.DoString("e:tag{'chgmsg', id='dialogue'}; "
+        "e:tag{'font', face='font.ttf', size='24'}; "
+        "e:tag{'var', name='t.ly', system='delete'}; "
+        "e:tag{'var', name='t.ly', system='get_message_tags', id='dialogue', allfont='1'}; "
+        "e:tag{'/chgmsg'}", "message tags query"), "get_message_tags query");
+    Check(events.DoString("local v=e:var('t.ly.0'); "
+                          "assert(type(v)=='string' and v:sub(1,5)=='font,' and "
+                          "v:find('size,24',1,true), 'v='..tostring(v))",
+                          "message tags entry"),
+          "the message layer's font entry is exposed");
     Check(events.DoString("assert(tonumber(e:var('t.mw')) > 0, "
                           "'w=' .. tostring(e:var('t.mw')))", "message width positive"),
           "the message layer width is the rendered text width");
+
+    // [chgmsg] first selection resets the layer's font state to fontdefault
+    // (0x1400d1eb9); a recreated layer counts as a first selection again.
+    Check(events.DoString("e:tag{'fontdefault', face='font.ttf', size='30'}; "
+        "e:tag{'chgmsg', id='fresh'}; "
+        "e:tag{'var', name='t.ly', system='delete'}; "
+        "e:tag{'var', name='t.ly', system='get_message_tags', id='fresh', allfont='1'}; "
+        "e:tag{'/chgmsg'}", "fontdefault reset setup"), "first selection uses the default font");
+    Check(events.DoString("local v=e:var('t.ly.0'); assert(type(v)=='string' and "
+                          "v:find('size,30',1,true), 'v='..tostring(v))",
+                          "fontdefault reset check"),
+          "the first selection resets to the fontdefault size");
+    Check(events.DoString("e:tag{'fontdefault'}", "fontdefault cleanup"),
+          "clear the default font for later checks");
 
     Check(events.DoString("calls=0; function button(e,p) calls=calls+1 end; "
                           "e:setEventFilter(function(e,kind,p) return 1 end); "

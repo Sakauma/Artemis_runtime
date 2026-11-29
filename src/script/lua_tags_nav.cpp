@@ -40,10 +40,31 @@ bool LuaEngine::TagVideo(const std::string &tag, TagAttrs &m) {
     const bool loop = loop_of("loop");
     if (m["file"].empty()) { videos_.erase(id); return true; }
     auto bytes = std::make_shared<std::vector<uint8_t>>();
-    const std::string file = ResolvePackPath(m["file"]);
-    if (!packs_ || !packs_->Read(file, *bytes)) {
-        Log(kLogError, "video: file not found: " + file);
-        return true;
+    std::string file = ResolvePackPath(m["file"]);
+    auto read_video = [&](const std::string &path, std::shared_ptr<std::vector<uint8_t>> &out) {
+        out = std::make_shared<std::vector<uint8_t>>();
+        return packs_ && packs_->Read(path, *out) && !out->empty();
+    };
+    if (!read_video(file, bytes)) {
+        // A layer video probes file -> file.mja -> file.ogv (0x1400e4a47/
+        // 0x1400e4b24/0x1400e4c1c); the full-screen movie manager resolves
+        // its own extensions.
+        bool found = false;
+        if (!fullscreen) {
+            for (const char *ext : {".mja", ".ogv"}) {
+                const std::string candidate = file + ext;
+                if (read_video(candidate, bytes)) {
+                    file = candidate;
+                    Log(kLogInfo, "video: probed " + file);
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            Log(kLogError, "video: file not found: " + file);
+            return true;
+        }
     }
     videos_.erase(id);
     // A same-id layer is deleted first, then registered fresh (0x1400e5338):
@@ -242,11 +263,20 @@ bool LuaEngine::TagTakeSs(const std::string &tag, TagAttrs &m) {
 bool LuaEngine::TagSaveSs(const std::string &tag, TagAttrs &m) {
     auto file=m["file"];
     if(file.empty()) {Log(kLogError,"savess: missing file");return true;}
-    if(file.size()<4 || file.substr(file.size()-4)!=".png")file+=".png";
+    // ".png" is appended only when the name has no extension at all
+    // (0x1400e205d): "thumb" -> "thumb.png", "thumb.jpg" stays as given.
+    const auto slash = file.find_last_of("/\\");
+    const auto dot = file.find_last_of('.');
+    const bool has_extension = dot != std::string::npos &&
+                               (slash == std::string::npos || dot > slash);
+    if (!has_extension) file += ".png";
+    // The original reads the size with atoi (0x1400e1da7/0x1400e1e5b):
+    // "256.5" means 256, and only <= 0 is rejected.
     auto dimension=[&](const char* name,int fallback) {
         auto p=m.find(name);if(p==m.end())return fallback;
-        char* end=nullptr;const double n=std::strtod(p->second.c_str(),&end);
-        return end==p->second.c_str()+p->second.size() && std::isfinite(n) && n>=1 && n<=8192 && n==std::floor(n)?int(n):0;
+        if(p->second.empty()) return fallback;
+        const int n=std::atoi(p->second.c_str());
+        return n>0 && n<=8192 ? n : 0;
     };
     const int width=dimension("width",save_image_.width),height=dimension("height",save_image_.height);
     const auto path=SavePath(save_dir_,file);std::vector<uint8_t> png;

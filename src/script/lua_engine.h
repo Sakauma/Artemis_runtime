@@ -635,6 +635,10 @@ private:
     // LAST chgmsg (font_of_), so each message slot keeps its own rect.
     bool font_loaded_ = false;
     std::map<std::string, std::map<std::string, std::string>> font_of_;
+    // [chgmsg] first selection of a layer resets its font state to the
+    // fontdefault values (0x1400d1eb9): the layer's font stack starts
+    // empty, so a recreated layer is reset again (TagLyDel clears it).
+    std::set<std::string> font_slots_seen_;
     // [font size=66] style overrides are for the line being printed: the
     // framework re-selects the slot with chgmsg for every message, so the
     // override is dropped (back to the size the full font tag declared) when

@@ -140,6 +140,32 @@ bool LuaEngine::TagVarRaw(lua_State *L) {
                     {"hour",date.tm_hour},{"minute",date.tm_min},{"second",date.tm_sec}})
                     vars_[prefix+field.first]=std::to_string(field.second);
             } else Log(kLogError,"date: local wall clock conversion failed");
+        } else if (std::string(sys) == "get_message_tags") {
+            // Message-layer tag records: the framework reads entries that start
+            // with "font," and parses key,value pairs (message.lua:640). We
+            // expose the layer's active font attributes in that shape.
+            lua_getfield(L, 2, "id");
+            const char *lid = lua_tostring(L, -1);
+            lua_pop(L, 1);
+            const std::string layer = lid && *lid ? lid : msg_layer_;
+            std::string entry;
+            const auto fit = font_of_.find(layer);
+            if (fit != font_of_.end() && !fit->second.empty()) {
+                static const char *kOrder[] = {"face", "size", "color", "shadow",
+                                               "shadowcolor", "outline",
+                                               "outlinecolor", "bold", "italic"};
+                entry = "font";
+                for (const char *k : kOrder) {
+                    const auto v = fit->second.find(k);
+                    if (v != fit->second.end())
+                        entry += std::string(",") + k + "," + v->second;
+                }
+            }
+            const std::string base(name);
+            if (entry.empty() || entry == "font")
+                vars_[base + ".0"] = "0";
+            else
+                vars_[base + ".0"] = entry;
         } else if (std::string(sys) == "get_message_layer_width") {
             // Message-layer rendered width (the widest line of its text
             // surface). line.lua/sm.lua lay stamps out with w,h.
