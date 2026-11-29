@@ -64,6 +64,26 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
         for (const auto &kv : m) d += kv.first + "=" + kv.second + " ";
         Log(kLogInfo, "wait-trace: in [" + tag + "] {" + d + "} wait=" + std::to_string(IsWaiting()));
     }
+    // `input=2` means "skip-mode only": the framework itself suppresses waits
+    // while its skip flag is set (func.lua wait()), so reaching here with the
+    // engine skip switch on means fast-forward — the wait does nothing
+    // (0x1400cc0b1). Only `input=1` is click-skippable; 2/0/absent are not
+    // (0x1400cc57c: the tail passes 1 only for "1", otherwise 4).
+    const std::string in = m["input"];
+    if (in == "2" && skip_allowed_ && skip_mode_) return true;
+    const bool click_skip = in == "1";
+    // [wait video=…] — higher priority than scenario/time: hold until that
+    // movie instance ends (0x1400cc358). A name with no live instance
+    // completes at once, like the original's instance lookup.
+    const auto video_it = m.find("video");
+    if (video_it != m.end() && !video_it->second.empty()) {
+        if (videos_.count(video_it->second)) {
+            video_wait_ = video_it->second;
+            wait_accept_input_ = click_skip;
+            SetWaiting(true);
+        }
+        return true;
+    }
     const std::string sc = m["scenario"];
     const bool after_trans = transition_wait_;
     if (!sc.empty() || after_trans) {
@@ -87,7 +107,7 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
         }
         // [trans input=0] makes the transition unskippable; a wait that
         // names input=0 is unskippable too. Either way the flag is consumed.
-        const bool input_ok = !transition_input_block_ && m["input"] != "0";
+        const bool input_ok = !transition_input_block_ && click_skip;
         transition_input_block_ = false;
         if (pending > 1)
             SetTimedWait(static_cast<int>(std::min(pending, 2147483647.0)), input_ok);
@@ -98,7 +118,6 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
     if (it != m.end()) time = std::atoi(it->second.c_str());
     const auto i0 = m.find("0");
     if (time == 0 && i0 != m.end()) time = std::atoi(i0->second.c_str());
-    const std::string in = m["input"];
     // KrKr2-Next: se=N waits for that voice to end (input may still skip).
     const std::string se = m["se"];
     if (!se.empty()) {
@@ -106,7 +125,7 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
             wait_se_key_ = se;
             se_wait_ = true;
             SetWaiting(true);
-            wait_accept_input_ = in == "1" || in == "2";
+            wait_accept_input_ = click_skip;
             if (time > 0) SetTimedWait(time, wait_accept_input_);
         } else if (time > 0) {
             SetTimedWait(time);
@@ -114,7 +133,7 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
         return true;
     }
     if (time > 0) {
-        SetTimedWait(time, in == "1" || in == "2");
+        SetTimedWait(time, click_skip);
     } else {
         // `input` permits skipping an existing wait; it does not create
         // a click barrier. Framework wt() emits {wait,input=1}, sometimes
@@ -126,7 +145,8 @@ bool LuaEngine::TagWait(const std::string &tag, TagAttrs &m) {
         // Artemis behaviour). `wt0` is the framework's "hold until the tween
         // finishes" marker — the brand-logo intro depends on it — while
         // accept_input=false made every long tween look like a freeze.
-        if (pending > 1) SetTimedWait(static_cast<int>(std::min(pending, 2147483647.0)), true);
+        if (pending > 1)
+            SetTimedWait(static_cast<int>(std::min(pending, 2147483647.0)), in != "0");
     }
     return true;
 }
@@ -308,6 +328,7 @@ bool LuaEngine::TagSkip(const std::string &tag, TagAttrs &m) {
     const auto off = [](const std::string &v) { return v.size() == 1 && v[0] == '0'; };
     if (m.count("allow")) skip_allowed_ = !off(m.at("allow"));
     if (m.count("unread")) skip_unread_ = !off(m.at("unread"));
+    if (m.count("allow")) skip_mode_ = skip_allowed_;
     if (!skip_allowed_) {
         sysvals_["status.commandskip"] = "0";
         sysvals_["status.controlskip"] = "0";

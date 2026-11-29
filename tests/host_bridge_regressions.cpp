@@ -22,6 +22,7 @@
 #include "script/lua_engine.h"
 
 #include <chrono>
+#include <thread>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -405,6 +406,34 @@ int main() {
               "the empty-stack /chgmsg kept the current layer");
     }
 
+    // ---- wait: video= completes immediately when no movie is live, and
+    // input=2 is "skip-mode only" (not click-skippable, no-op while skipping)
+    // ----------------------------------------------------------------------
+    {
+        artc::Compositor comp;
+        artc::LuaEngine w;
+        Check(w.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for wait");
+        Check(w.DispatchTag("wait", {{"video", "missingmovie"}}, false),
+              "wait video=missing dispatches");
+        Check(!w.IsWaiting(), "a movie that is not live does not hold the wait");
+        Check(w.DispatchTag("wait", {{"time", "120"}, {"input", "2"}}, false),
+              "wait input=2 dispatches");
+        Check(w.IsWaiting(), "input=2 waits while skip is off");
+        w.ClickAt(10, 10);
+        w.RunEnterFrame();
+        Check(w.IsWaiting(), "input=2 is not click-skippable");
+        std::this_thread::sleep_for(std::chrono::milliseconds(160));
+        w.RunEnterFrame();
+        Check(!w.IsWaiting(), "the timed wait expires");
+        // While the engine skip switch is on, an input=2 wait is a no-op
+        // (fast-forward does not stop at the movie wait).
+        Check(w.DispatchTag("skip", {{"allow", "1"}}, false), "enable skip");
+        Check(w.DispatchTag("wait", {{"time", "1000"}, {"input", "2"}}, false),
+              "wait input=2 while skipping dispatches");
+        Check(!w.IsWaiting(), "input=2 is a no-op while skipping");
+        Check(w.DispatchTag("skip", {{"allow", "0"}}, false), "disable skip");
+    }
+
     // ---- volume factors: s.sevol x s.segain.<id> / s.bgmvol --------------
     // The original multiplies every voice by its manager's master volume and,
     // for SE channels, by s.segain.<id> (HENPRI.exe 0x1400ae870). This title's
@@ -455,7 +484,8 @@ int main() {
         Check(!tr.IsWaiting(), "type=0 leaves no transition for the wait to hold");
         Check(tr.DispatchTag("trans", {{"type", "1"}, {"time", "100"}}, false),
               "trans type=1 dispatches");
-        Check(tr.DispatchTag("wait", {{"scenario", "1"}}, false), "wait after type=1");
+        Check(tr.DispatchTag("wait", {{"scenario", "1"}, {"input", "1"}}, false),
+              "wait after type=1");
         Check(tr.IsWaiting(), "type=1 holds the wait for the transition");
         tr.ClickAt(10, 10);
         tr.RunEnterFrame();

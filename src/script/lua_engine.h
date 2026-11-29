@@ -610,6 +610,8 @@ private:
     std::set<std::string> callnative_seen_;   // module!method already reported
     int autosave_state_ = 0;                  // [autosave allow=0|1|2]
     bool skip_allowed_ = true;                // [skip allow=0] (default on)
+    bool skip_mode_ = false;                  // skip actually engaged (allow=1
+                                              // / exec skip mode=1)
     bool skip_unread_ = false;                // [skip unread=1]
     bool transition_input_block_ = false;      // [trans input=0]: the next wait
                                                // cannot be skipped by a tap
