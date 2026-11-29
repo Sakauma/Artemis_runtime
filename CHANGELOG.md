@@ -8,6 +8,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Script runtime
 
+- `lyevent` re-registrations now **merge** into the stored event record instead
+  of replacing it. `system/ui/save.lua` re-sends the slot handler (function /
+  click / over / out, mode=enable) without `key`; replacing the attrs dropped
+  the key, so `btn_clickex` could not move `btn.cursor` and save/load slot
+  clicks did nothing. Only modern `lyevent` merges; legacy `setonclick` keeps
+  replace semantics. Regression: `host_bridge_regressions`.
 - The native ASB/IET runner now runs **every** instruction through the
   framework's tag filter before its built-in dispatch and macro fallback, the
   way the original does at `0x1400c5e75` (before the registry lookup). Only

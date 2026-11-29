@@ -1361,6 +1361,42 @@ int main() {
               "the one-byte value 0 means no penetration");
     }
 
+    // ---- lyevent re-registration keeps identity attrs (save/load grid) --
+    // system/ui/save.lua re-registers the slot click with mode=enable and the
+    // handler attrs but no `key`; the original keeps the key in the event
+    // record, so btn_clickex can move btn.cursor and btn_click acts. Replacing
+    // the attrs wholesale left btn.cursor nil and made load slots dead.
+    {
+        artc::Compositor rc;
+        rc.Init(1280, 720);
+        artc::LuaEngine re;
+        Check(re.Init(&packs, ini, "windows", 1280, 720, &rc), "lua init for rekey");
+        Check(re.DoString("e:tag{'lyc', id='rekey', width='32', height='32',"
+                          " color='ff0000'};"
+                          "seenKey=nil; clickRan=0;"
+                          "function rekeyEx(e,p) seenKey=p.key end;"
+                          "function rekeyClick(e,p) clickRan=clickRan+1 end",
+                          "rekey-handlers"), "define rekey handlers");
+        Check(re.DispatchTag("lyevent", {{"id", "rekey"}, {"type", "click"},
+                                         {"handler", "calllua"},
+                                         {"function", "rekeyEx"},
+                                         {"click", "rekeyClick"},
+                                         {"key", "bt_save01"},
+                                         {"mode", "init"}}, false),
+              "register the slot click with a key");
+        Check(re.DispatchTag("lyevent", {{"id", "rekey"}, {"type", "click"},
+                                         {"handler", "calllua"},
+                                         {"function", "rekeyEx"},
+                                         {"click", "rekeyClick"},
+                                         {"mode", "enable"}}, false),
+              "re-register it for mode=enable without the key");
+        re.ClickAt(5, 5);
+        re.RunEnterFrame();
+        Check(re.DoString("assert(seenKey=='bt_save01' and clickRan==1, "
+                          "'k='..tostring(seenKey)..' n='..clickRan)", "rekey-kept"),
+              "the re-registration keeps the key and still fires the click");
+    }
+
     // ---- setonclick and lyevent write the same ILayer event slot ---------
     // 0x1400df54a → ILayer::SetEvent 0x1400a4a50, the same slots [lyevent]
     // uses; the newest registration wins and the Lua filter receives the

@@ -211,7 +211,28 @@ public:
                 handler = true;
         }
         auto &e = lyevents_[id][ty];
-        if (handler || force_handler || !e.has_handler) e.attrs = attrs;
+        const bool modern = !tag_name || std::string(tag_name) == "lyevent";
+        if (handler || force_handler || !e.has_handler) {
+            // A modern lyevent re-registration (e.g. the save grid's
+            // mode=enable/disable pass in system/ui/save.lua) repeats the
+            // handler attrs but omits identity attrs such as `key`/`name`.
+            // The original stores one tag record per (id,type); replacing it
+            // wholesale loses the key and btn_clickex can no longer move
+            // btn.cursor, so clicks on the slot do nothing. Merge modern
+            // re-registrations, keeping old attrs the new tag does not name.
+            if (modern && e.has_handler && !e.attrs.empty()) {
+                std::vector<std::pair<std::string, std::string>> merged = e.attrs;
+                for (const auto &kv : attrs) {
+                    bool replaced = false;
+                    for (auto &old : merged)
+                        if (old.first == kv.first) { old.second = kv.second; replaced = true; break; }
+                    if (!replaced) merged.push_back(kv);
+                }
+                e.attrs = std::move(merged);
+            } else {
+                e.attrs = attrs;
+            }
+        }
         e.has_handler = e.has_handler || handler || force_handler;
         e.tag_name = tag_name && *tag_name ? tag_name : "lyevent";
         if (mode) {
