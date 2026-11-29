@@ -1395,6 +1395,22 @@ int main() {
         Check(re.DoString("assert(seenKey=='bt_save01' and clickRan==1, "
                           "'k='..tostring(seenKey)..' n='..clickRan)", "rekey-kept"),
               "the re-registration keeps the key and still fires the click");
+        // Mode-only updates must still gate the (kept) handler.
+        Check(re.DispatchTag("lyevent", {{"id", "rekey"}, {"type", "click"},
+                                         {"mode", "disable"}}, false),
+              "disable the slot");
+        re.ClickAt(5, 5);
+        re.RunEnterFrame();
+        Check(re.DoString("assert(clickRan==1, 'n='..clickRan)", "rekey-disabled"),
+              "a disabled slot does not fire");
+        Check(re.DispatchTag("lyevent", {{"id", "rekey"}, {"type", "click"},
+                                         {"mode", "enable"}}, false),
+              "re-enable the slot");
+        re.ClickAt(5, 5);
+        re.RunEnterFrame();
+        Check(re.DoString("assert(clickRan==2 and seenKey=='bt_save01', "
+                          "'k='..tostring(seenKey)..' n='..clickRan)", "rekey-enabled"),
+              "re-enabling keeps the key and fires again");
     }
 
     // ---- setonclick and lyevent write the same ILayer event slot ---------
