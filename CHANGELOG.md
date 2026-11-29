@@ -100,6 +100,16 @@ All notable changes to this project are recorded here. The format follows
   wipe; `input=0` makes the transition unskippable (the following `wait`
   consumes the flag), and a coloured rule image is rejected with an error
   instead of being silently converted.
+- The layer audit's remaining gaps are closed:
+  - `clip` is parsed as four floats and no longer dropped when the same lyprop
+    sets `intermediate_render` (10 of the title's 80 clips were being ignored,
+    so shader layers showed uncropped media);
+  - `clickablethreshold` is honoured by hit testing: layers keep a 32x32
+    alpha grid built at upload and sample it through the UV crop, so
+    transparent button regions no longer take clicks;
+  - `lyc mask` multiplies the layer's alpha by a mask image at upload (a
+    missing mask errors and creates no layer). The title's 17 masked layers
+    are save/load/CG/favorite thumbnails, previously drawn as plain rectangles.
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
