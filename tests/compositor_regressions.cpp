@@ -414,7 +414,28 @@ int main() {
     const auto closing=c.Layers().back().glyphs;
     Check(closing[3].y>closing[2].y && closing[4].y==closing[3].y,
           "closing punctuation carries its preceding character to the next line");
+    // Text rules are per message layer: a custom head-prohibit list replaced
+    // on one slot must not leak into another (HENPRI.exe stores them on the
+    // layer object, not globally).
     c.DeleteLayer("2");
+    c.DeleteLayer("3");
+    c.SetProhibitRules("2", u8"。", "");
+    c.SetProhibitRules("3", u8"、", "");
+    Check(c.SetText("2",u8"AAAA。A",10,0xffffff,4*advance,{{"prohibit","1"}}),
+          "layout with layer-2 rules");
+    const auto layer2=c.Layers().back().glyphs;
+    Check(c.SetText("3",u8"AAAA。A",10,0xffffff,4*advance,{{"prohibit","1"}}),
+          "same text with layer-3 rules");
+    const auto layer3=c.Layers().back().glyphs;
+    Check(layer2.size()==6 && layer3.size()==6, "both layouts place all glyphs");
+    // Layer 2 prohibits "。" at line start: the preceding A moves down with it.
+    Check(layer2[3].y>layer2[2].y && layer2[4].y==layer2[3].y,
+          "layer-2 rule carries the preceding character down");
+    // Layer 3 only prohibits "、", so "。" may start the next line.
+    Check(layer3[3].y==layer3[2].y && layer3[4].y>layer3[3].y,
+          "layer-3 rule lets the period start the next line");
+    c.DeleteLayer("2");
+    c.DeleteLayer("3");
     Check(c.SetText("2",u8"AAAA。A",10,0xffffff,4*advance,{{"prohibit","1"},{"hung","1"}}),
           "layout hanging punctuation");
     const auto hanging=c.Layers().back().glyphs;

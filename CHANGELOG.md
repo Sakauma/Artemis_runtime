@@ -68,6 +68,11 @@ All notable changes to this project are recorded here. The format follows
   cancels a same-attribute tween, so "fade out, wait, fade in" sequences work.
   A delayed tween also writes its `from` when the tag arrives. The remaining
   `lytween`/`trans`/`anime` differences are listed in ENGINE-REVERSE §1.5.6.
+- `prohibit` / `wordparts` / `indent` rules are now stored per message layer,
+  as the original stores them on the layer object: the UI and the body text no
+  longer share one rule set (the framework alternates between them), and a
+  deleted layer takes its rules with it. `compositor_regressions` gained a
+  per-layer rule test.
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.

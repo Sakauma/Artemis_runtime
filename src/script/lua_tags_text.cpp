@@ -34,7 +34,7 @@ bool LuaEngine::TagProhibitRaw(lua_State *L) {
     lua_getfield(L, 2, "foot");
     const char *foot = lua_tostring(L, -1);
     if (compositor_)
-        compositor_->SetProhibitRules(head ? head : "", foot ? foot : "");
+        compositor_->SetProhibitRules(msg_layer_, head ? head : "", foot ? foot : "");
     lua_pop(L, 2);
     return true;
 }
@@ -42,7 +42,7 @@ bool LuaEngine::TagProhibitRaw(lua_State *L) {
 bool LuaEngine::TagWordpartsRaw(lua_State *L) {
     lua_getfield(L, 2, "parts");
     const char *parts = lua_tostring(L, -1);
-    if (compositor_) compositor_->SetWordparts(parts ? parts : "");
+    if (compositor_) compositor_->SetWordparts(msg_layer_, parts ? parts : "");
     lua_pop(L, 1);
     return true;
 }
@@ -59,7 +59,7 @@ bool LuaEngine::TagIndentRaw(lua_State *L) {
     const char *nestv = lua_tostring(L, -1);
     const bool nest = nestv != nullptr && std::string(nestv) != "0";
     if (compositor_)
-        compositor_->SetIndentRules(pair ? pair : "", range, nest);
+        compositor_->SetIndentRules(msg_layer_, pair ? pair : "", range, nest);
     lua_pop(L, 3);
     return true;
 }

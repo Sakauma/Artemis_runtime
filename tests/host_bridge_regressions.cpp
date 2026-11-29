@@ -353,7 +353,27 @@ int main() {
         Check(tw.DoString("assert(tweenDone == 'tmp2', 'done=' .. tostring(tweenDone))",
                           "check-tween-handler"),
               "the completion handler ran with the tween's id");
+        // lytweendel cancels through the same path that fires the completion.
+        Check(tw.DoString("tweenDone = nil", "reset-tween-handler"), "reset marker");
+        Check(tw.DispatchTag("lyc", {{"id", "tmp3"}, {"width", "4"},
+                                     {"height", "4"}, {"color", "ff000000"}},
+                             false),
+              "lyc creates the third layer");
+        Check(tw.DispatchTag("lytween", {{"id", "tmp3"}, {"param", "alpha"},
+                                         {"from", "255"}, {"to", "0"},
+                                         {"time", "5000"}, {"handler", "calllua"},
+                                         {"function", "onTweenDone"}},
+                             false),
+              "long tween with a handler");
+        Check(tw.DispatchTag("lytweendel", {{"id", "tmp3"}}, false),
+              "lytweendel cancels the tween");
+        tw.RunEnterFrame();
+        Check(tw.DoString("assert(tweenDone == 'tmp3', 'done=' .. tostring(tweenDone))",
+                          "check-cancel-handler"),
+              "lytweendel fired the completion handler");
+        Check(comp.GetLayerInfo("tmp3").found, "cancel without delete kept the layer");
     }
+
 
     // ---- chgmsg: stack=0 does not push; /chgmsg on an empty stack is inert
     // HENPRI.exe 0x1400d1b62: only a single-byte "0" suppresses the push;

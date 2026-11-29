@@ -202,9 +202,15 @@ public:
     void SetVideoCompanion(const std::string& id);
     // [prohibit]/[wordparts]/[indent]: configure CJK line-break rules. Empty
     // sets fall back to the documented defaults.
-    void SetProhibitRules(const std::string& head, const std::string& foot);
-    void SetWordparts(const std::string& parts);
-    void SetIndentRules(const std::string& pair, int range, bool nest);
+    // Text rules are per message layer in the original: each layer object
+    // carries its own prohibit / wordparts / indent state (layer vtable
+    // +0x168 / +0x178 / +0x180, HENPRI.exe 0x1400d026f / 0x1400d0a7f /
+    // 0x1400d0df9). The id is the slot the rules apply to ("" = current).
+    void SetProhibitRules(const std::string &id, const std::string& head,
+                          const std::string& foot);
+    void SetWordparts(const std::string &id, const std::string& parts);
+    void SetIndentRules(const std::string &id, const std::string& pair, int range,
+                        bool nest);
     bool LoadImage(const std::string &id, const std::string &file);
     // [lyc width= height= color=] without a file: a solid-colour bitmap layer.
     // `argb` is 0xAARRGGBB (the caller flattens 6-digit colours to FF alpha).
@@ -544,9 +550,16 @@ private:
     void QueueTween(Tween tw, bool replace);
     static double TextEnd(const Layer& layer);
     void SetGlyphTimes(Layer& layer, std::vector<TextGlyph>& glyphs, const std::string& text);
-    bool IsProhibitHead(uint32_t cp) const;
-    bool IsProhibitFoot(uint32_t cp) const;
-    bool IsWordpart(uint32_t cp) const;
+    struct TextRules {
+        std::set<uint32_t> prohibit_head, prohibit_foot, wordparts;
+        std::string indent_pair;
+        int indent_range = 0;
+        bool indent_nest = false;
+    };
+    const TextRules &RulesFor(const std::string &id) const;
+    bool IsProhibitHead(uint32_t cp, const TextRules &r) const;
+    bool IsProhibitFoot(uint32_t cp, const TextRules &r) const;
+    bool IsWordpart(uint32_t cp, const TextRules &r) const;
     // Glyph cache GL side: page textures keyed by atlas page index, with the
     // uploaded generation per page (a page re-uploads only when it changed).
     uint32_t GlyphPageTexture(size_t page);
@@ -569,10 +582,7 @@ private:
     void ReleaseStageMaskGl();
 
     // [prohibit]/[wordparts]/[indent] configuration (empty = documented default)
-    std::set<uint32_t> prohibit_head_, prohibit_foot_, wordparts_;
-    std::string indent_pair_;
-    int indent_range_ = -1;
-    bool indent_nest_ = false;
+    std::map<std::string, TextRules> text_rules_;  // layer id -> its own rules
 
     std::vector<Tween> tweens_;
     std::vector<TweenCompletion> finished_tweens_;

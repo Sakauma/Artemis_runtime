@@ -718,14 +718,19 @@ int ToI(const std::string &s, int def = 0) {
 }
 } // namespace
 
-bool Compositor::IsProhibitHead(uint32_t cp) const {
-    return prohibit_head_.empty() ? ProhibitLineStart(cp) : prohibit_head_.count(cp) != 0;
+const Compositor::TextRules &Compositor::RulesFor(const std::string &id) const {
+    static const TextRules kEmpty;
+    const auto it = text_rules_.find(id);
+    return it == text_rules_.end() ? kEmpty : it->second;
 }
-bool Compositor::IsProhibitFoot(uint32_t cp) const {
-    return prohibit_foot_.empty() ? ProhibitLineEnd(cp) : prohibit_foot_.count(cp) != 0;
+bool Compositor::IsProhibitHead(uint32_t cp, const TextRules &r) const {
+    return r.prohibit_head.empty() ? ProhibitLineStart(cp) : r.prohibit_head.count(cp) != 0;
 }
-bool Compositor::IsWordpart(uint32_t cp) const {
-    return wordparts_.count(cp) != 0;
+bool Compositor::IsProhibitFoot(uint32_t cp, const TextRules &r) const {
+    return r.prohibit_foot.empty() ? ProhibitLineEnd(cp) : r.prohibit_foot.count(cp) != 0;
+}
+bool Compositor::IsWordpart(uint32_t cp, const TextRules &r) const {
+    return r.wordparts.count(cp) != 0;
 }
 
 namespace {
@@ -747,20 +752,25 @@ std::vector<uint32_t> DecodeUtf8Codepoints(const std::string &s) {
 }
 } // namespace
 
-void Compositor::SetProhibitRules(const std::string &head, const std::string &foot) {
-    prohibit_head_.clear();
-    prohibit_foot_.clear();
-    for (uint32_t cp : DecodeUtf8Codepoints(head)) prohibit_head_.insert(cp);
-    for (uint32_t cp : DecodeUtf8Codepoints(foot)) prohibit_foot_.insert(cp);
+void Compositor::SetProhibitRules(const std::string &id, const std::string &head,
+                                  const std::string &foot) {
+    TextRules &r = text_rules_[id];
+    r.prohibit_head.clear();
+    r.prohibit_foot.clear();
+    for (uint32_t cp : DecodeUtf8Codepoints(head)) r.prohibit_head.insert(cp);
+    for (uint32_t cp : DecodeUtf8Codepoints(foot)) r.prohibit_foot.insert(cp);
 }
-void Compositor::SetWordparts(const std::string &parts) {
-    wordparts_.clear();
-    for (uint32_t cp : DecodeUtf8Codepoints(parts)) wordparts_.insert(cp);
+void Compositor::SetWordparts(const std::string &id, const std::string &parts) {
+    TextRules &r = text_rules_[id];
+    r.wordparts.clear();
+    for (uint32_t cp : DecodeUtf8Codepoints(parts)) r.wordparts.insert(cp);
 }
-void Compositor::SetIndentRules(const std::string &pair, int range, bool nest) {
-    indent_pair_ = pair;
-    indent_range_ = range;
-    indent_nest_ = nest;
+void Compositor::SetIndentRules(const std::string &id, const std::string &pair,
+                                int range, bool nest) {
+    TextRules &r = text_rules_[id];
+    r.indent_pair = pair;
+    r.indent_range = range;
+    r.indent_nest = nest;
 }
 
 void Compositor::SetLayerMesh(const std::string &id, const std::vector<float> &vertices) {
@@ -1011,8 +1021,22 @@ void Compositor::DeleteTweens(const std::string &id) {
     for (auto it = tweens_.begin(); it != tweens_.end();) {
         if (it->id == id || it->id.compare(0, prefix.size(), prefix) == 0) {
             // cancel = jump to the end value (the framework deletes tweens
-            // once their visual purpose is served, e.g. reveal done)
+            // once their visual purpose is served, e.g. reveal done) and run
+            // the completion action: the original's cancel path goes through
+            // the same vtable slot (+0x18 = 0x1400ee520) that fires +0x78.
             for (auto &l : layers_) if (l.id == it->id) ApplyParam(l, it->param, it->FinalValue());
+            if (it->delete_layer || !it->handler.empty() || !it->file.empty() ||
+                !it->label.empty()) {
+                TweenCompletion done;
+                done.id = it->id;
+                done.param = it->param;
+                done.handler = it->handler;
+                done.function = it->function;
+                done.file = it->file;
+                done.label = it->label;
+                done.delete_layer = it->delete_layer;
+                finished_tweens_.push_back(std::move(done));
+            }
             it = tweens_.erase(it);
             ++revision_;
         } else {
@@ -2285,7 +2309,9 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
     const bool prohibit=number("prohibit",0)!=0, hung=number("hung",0)!=0;
     // [indent] hanging indent: an opening pair character shifts following
     // (wrapped or explicit) lines to its right edge until the matching close.
-    const std::vector<uint32_t> indent_pairs=DecodeUtf8Codepoints(indent_pair_);
+    // Per-layer text rules: this slot's own prohibit/wordparts/indent state.
+    const TextRules &rules = RulesFor(id);
+    const std::vector<uint32_t> indent_pairs=DecodeUtf8Codepoints(rules.indent_pair);
     auto indent_open=[&](uint32_t cp,uint32_t* close)->bool {
         if(indent_pairs.size()<2)return false;
         for(size_t i=0;i+1<indent_pairs.size();i+=2)
@@ -2302,9 +2328,9 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
         // Keep an opening bracket with its following text, and a closing
         // mark with the preceding text. Ruby remains one indivisible unit.
         while(prohibit && end<units.size() && cps[units[end].first]!='\n' &&
-              (IsProhibitFoot(cps[units[end-1].last-1]) ||
-               IsWordpart(cps[units[end-1].last-1]) && IsWordpart(cps[units[end].first]) ||
-               (IsProhibitHead(cps[units[end].first]) && !(hung && HangPunctuation(cps[units[end].first]))))) {
+              (IsProhibitFoot(cps[units[end-1].last-1], rules) ||
+               IsWordpart(cps[units[end-1].last-1], rules) && IsWordpart(cps[units[end].first], rules) ||
+               (IsProhibitHead(cps[units[end].first], rules) && !(hung && HangPunctuation(cps[units[end].first]))))) {
             width+=units[end].width;++end;
         }
         if(pen>0 && wrapWidth>0 && pen+width>wrapWidth && !(hung && HangPunctuation(cps[k]))) {
@@ -2329,8 +2355,8 @@ bool Compositor::SetText(const std::string &id, const std::string &text,
               const uint32_t base_cp=cps[unit.first];
               uint32_t close=0;
               if(indent_open(base_cp,&close)) {
-                  const bool within=indent_range_<0 || chars_in_line<indent_range_;
-                  if(within && (indent_stack.empty() || indent_nest_)) {
+                  const bool within=rules.indent_range<0 || chars_in_line<rules.indent_range;
+                  if(within && (indent_stack.empty() || rules.indent_nest)) {
                       indent_stack.push_back({close,indent_x});
                       indent_x=pen+advances[unit.first];
                   }
@@ -2539,6 +2565,14 @@ void Compositor::DeleteLayer(const std::string &id) {
     // group delete: an id names the whole subtree (artemis groups layers as
     // "500.d.1.0", "500.z.*", ...; scripts delete the parent "500" only).
     const std::string prefix = id + ".";
+    // Text rules belong to the layer object: drop them with it (a recreated
+    // slot starts from defaults, like the original's lydel+lyc pair).
+    for (auto it = text_rules_.begin(); it != text_rules_.end();) {
+        if (it->first == id || it->first.compare(0, prefix.size(), prefix) == 0)
+            it = text_rules_.erase(it);
+        else
+            ++it;
+    }
     for (auto it = layers_.begin(); it != layers_.end();) {
         if (it->id == id ||
             it->id.compare(0, prefix.size(), prefix) == 0) {
@@ -3216,6 +3250,7 @@ bool Compositor::SetLayerAnchorCenter(const std::string &id) {
 }
 
 void Compositor::DeleteLayerExact(const std::string &id) {
+    text_rules_.erase(id);
     for (auto it = layers_.begin(); it != layers_.end(); ++it) {
         if (it->id != id) continue;
         if (it->texture) glDeleteTextures(1, &it->texture);
@@ -3271,6 +3306,7 @@ bool Compositor::SetLayerAnchorCenter(const std::string &id) {
 }
 
 void Compositor::DeleteLayerExact(const std::string &id) {
+    text_rules_.erase(id);
     for (auto it = layers_.begin(); it != layers_.end(); ++it) {
         if (it->id != id) continue;
         InvalidateLayerIndex();
@@ -3401,6 +3437,12 @@ void Compositor::DeleteLayer(const std::string &id) {
     // group delete: an id names the whole subtree (artemis groups layers as
     // "500.d.1.0", "500.z.*", ...; scripts delete the parent "500" only).
     const std::string prefix = id + ".";
+    for (auto it = text_rules_.begin(); it != text_rules_.end();) {
+        if (it->first == id || it->first.compare(0, prefix.size(), prefix) == 0)
+            it = text_rules_.erase(it);
+        else
+            ++it;
+    }
     for (auto it = layers_.begin(); it != layers_.end();) {
         if (it->id == id ||
             it->id.compare(0, prefix.size(), prefix) == 0) {
