@@ -132,6 +132,12 @@ All notable changes to this project are recorded here. The format follows
   chain (`sesys_secount` reads p.fl/p.md/p.ct) and bgmsw's call handler.
 - `[exec command=fullscreen|minimize]` reach the host through a new window
   command hook; the macOS host toggles fullscreen and minimizes/restores.
+- The remaining audio-audit items: `seplay skippable=1` is dropped while
+  fast-forwarding, a fade without `gain` targets silence (not full volume),
+  and a save/load restores the audible state — the checkpoint carries an
+  optional audio section (live channels' file/loop/gain/pan plus sound-finish
+  events) and a load replays it through the normal tags, which the framework
+  deliberately leaves to the engine.
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
