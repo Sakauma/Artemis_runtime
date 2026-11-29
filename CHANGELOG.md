@@ -124,6 +124,14 @@ All notable changes to this project are recorded here. The format follows
   time=0]` deliberately keeps waiting for pending blocking animation — that is
   how the intro was verified — but an explicit `input=0` can no longer be cut
   short by a click.
+- `[setonsoundfinish]` awards the whole tag table to the sound-finished event
+  (the original packs attrs into an event on the source): `handler`/`function`
+  and `call`+`file`/`label` dispatch, an id-less event binds BGM, an id that
+  never existed is a no-op instead of firing on the next frame, and the event
+  only fires after the channel actually played. This restores se.lua's voice
+  chain (`sesys_secount` reads p.fl/p.md/p.ct) and bgmsw's call handler.
+- `[exec command=fullscreen|minimize]` reach the host through a new window
+  command hook; the macOS host toggles fullscreen and minimizes/restores.
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
