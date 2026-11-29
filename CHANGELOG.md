@@ -117,6 +117,13 @@ All notable changes to this project are recorded here. The format follows
   - `[jump cond=…]` goes through the framework tag filter again: the native
     runner used to short-circuit jump/call before the filter, so conditional
     jumps always jumped (the title's config-reset path was dead).
+- `wait` follows the original's attribute semantics: `video=` holds until that
+  movie instance ends (missing instance completes at once), only `input=1` is
+  click-skippable, and `input=2` is a no-op while the engine skip switch is
+  engaged (the brand-logo and animated-frame waits work again). `[wait
+  time=0]` deliberately keeps waiting for pending blocking animation — that is
+  how the intro was verified — but an explicit `input=0` can no longer be cut
+  short by a click.
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
