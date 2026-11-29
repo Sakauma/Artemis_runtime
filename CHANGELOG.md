@@ -138,6 +138,19 @@ All notable changes to this project are recorded here. The format follows
   optional audio section (live channels' file/loop/gain/pan plus sound-finish
   events) and a load replays it through the normal tags, which the framework
   deliberately leaves to the engine.
+- Three recovered handlers are now implemented: `[slider]` is an
+  engine-composed two-layer widget (orientation from width|height, initial
+  position from var_name, `onslide(int)`, clicks/drags consumed, `uidel`
+  removes it), `[avoid]` shows its overlay while the app is inactive and
+  publishes `s.status.avoid`, and `[lys ave]` dumps a layer's surface as PNG
+  into the save directory (`Compositor::SnapshotLayer` reads the texture back;
+  desktop GL). `[backloglayer]` and `[ime]` stay documented as blocked: the
+  first needs the engine-side backlog viewer model this port replaced with a
+  Lua UI, the second a host text-input backend, and this title uses neither.
+- The CGL suite's threshold/mask/lys ave blocks ran after the GL context was
+  cleared (`glGenTextures` returns 0 without an error there); they now sit
+  before the teardown. The host's window-activation callback also checks
+  `has_lua()` — it could fire before the Lua engine existed (first run crashed).
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
