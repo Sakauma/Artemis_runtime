@@ -790,6 +790,7 @@ bool LuaEngine::RunEnterFrame() {
         }
     }
     DrainHttp();
+    PollTextInput();
     if (sounds_) sounds_->Update(NowMs());
     PollControlSkip();
     UpdateMouseAutohide();

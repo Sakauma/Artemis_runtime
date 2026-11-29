@@ -123,6 +123,27 @@ private:
     std::map<std::string, bool> playing_;
 };
 
+// Scriptable text-input backend for the [ime] contract tests.
+class FakeTextInput : public artc::LuaEngine::TextInputBackend {
+public:
+    void Open(const artc::LuaEngine::TextInputRequest &r) override {
+        request = r; ++opens; text = r.initial; committed = false; closed = false;
+    }
+    void SetRect(const artc::LuaEngine::TextInputRequest &r) override {
+        request = r; ++rect_calls;
+    }
+    artc::LuaEngine::TextInputState Poll() override {
+        artc::LuaEngine::TextInputState st;
+        st.text = text; st.committed = committed; st.closed = closed;
+        return st;
+    }
+    void Close() override { ++closes; }
+    artc::LuaEngine::TextInputRequest request;
+    std::string text;
+    bool committed = false, closed = false;
+    int opens = 0, closes = 0, rect_calls = 0;
+};
+
 } // namespace
 
 std::vector<uint8_t> MakeTga(int w, int h) {
@@ -669,6 +690,81 @@ int main() {
               "clear is ignored while the viewer displays a page");
         Check(bl.DispatchTag("backloglayer", {{"bind", "0"}}, false), "unbind the model");
         Check(!bl.BacklogBound(), "the model reports unbound");
+    }
+
+    // ---- ime: host text-input session, state 4 and varname writeback -----
+    // Handler 0x1400d3a30: type=="field" creates the host text control, parks
+    // the interpreter (state 4), writes `varname` on every change and finishes
+    // only on Enter after the 1 s open guard (0x1401908ac).
+    {
+        artc::LuaEngine ti;
+        Check(ti.Init(&packs, ini, "windows", 1280, 720), "lua init for ime");
+        ti.SetFixedClock(true);
+        ti.SetFixedTime(0);
+        FakeTextInput fake;
+        ti.SetTextInputBackend(&fake);
+        Check(ti.DoString("e:tag{'var', name='t.name', data='PRE'}", "ime-seed"),
+              "seed the target variable");
+        Check(ti.DispatchTag("ime", {{"type", "field"}, {"left", "10"}, {"top", "20"},
+                                     {"width", "100"}, {"height", "30"},
+                                     {"default", "ab"}, {"varname", "t.name"}}, false),
+              "dispatch ime field");
+        Check(ti.TextInputActive() && ti.IsWaiting(), "ime parks the interpreter");
+        Check(fake.opens == 1 && fake.request.field, "the host opens a field session");
+        Check(fake.request.left == 10 && fake.request.top == 20 &&
+              fake.request.width == 100 && fake.request.height == 30,
+              "the rect reaches the host in game coordinates");
+        Check(fake.request.initial == "ab" && fake.request.varname == "t.name",
+              "default and varname reach the host");
+        Check(ti.DoString("assert(e:var('t.name') == 'PRE')", "ime-no-initial-write"),
+              "opening the session does not write the default to the variable");
+        fake.text = "abc";
+        ti.RunEnterFrame();
+        Check(ti.DoString("assert(e:var('t.name') == 'abc', 'v=' .. "
+                          "tostring(e:var('t.name')))", "ime-realtime"),
+              "typing writes the variable in realtime");
+        Check(ti.IsWaiting() && ti.TextInputActive(), "typing does not finish state 4");
+        fake.committed = true;
+        ti.RunEnterFrame();
+        Check(ti.IsWaiting() && ti.TextInputActive(),
+              "Enter inside the 1 s open guard does not commit");
+        ti.SetFixedTime(1001);
+        ti.RunEnterFrame();
+        Check(!ti.IsWaiting() && !ti.TextInputActive(), "commit restores the interpreter");
+        Check(ti.DoString("assert(e:var('t.name') == 'abc')", "ime-commit-text"),
+              "the committed text is written");
+        Check(fake.closes == 1, "the host session is closed on finish");
+        // Non-field type takes the overlay branch; a second [ime] replaces the
+        // previous session (release first, keep the wait).
+        FakeTextInput overlay;
+        ti.SetTextInputBackend(&overlay);
+        ti.DispatchTag("ime", {{"type", "foo"}, {"default", "d"},
+                               {"varname", "t.name"}}, false);
+        Check(overlay.opens == 1 && !overlay.request.field,
+              "a non-field type opens the overlay branch");
+        ti.DispatchTag("ime", {{"type", "field"}, {"left", "1"}, {"top", "2"},
+                               {"width", "3"}, {"height", "4"},
+                               {"varname", "t.name"}}, false);
+        Check(overlay.closes == 1, "a second ime closes the previous session first");
+        Check(ti.TextInputActive() && ti.IsWaiting(), "replacement keeps the wait");
+        overlay.text = "z";
+        overlay.committed = true;
+        ti.SetFixedTime(3000);
+        ti.RunEnterFrame();
+        Check(!ti.IsWaiting(), "the replacement session commits");
+        Check(ti.DoString("assert(e:var('t.name') == 'z')", "ime-replace-text"),
+              "the replacement writes its own text");
+    }
+    // Without a host backend the engine completes with the declared default
+    // instead of parking the script forever.
+    {
+        artc::LuaEngine nb;
+        Check(nb.Init(&packs, ini, "windows", 1280, 720), "lua init for ime stub");
+        Check(nb.DispatchTag("ime", {{"default", "d"}, {"varname", "t.x"}}, false),
+              "ime without a backend");
+        Check(!nb.IsWaiting(), "the headless fallback does not hang");
+        Check(nb.DoString("assert(e:var('t.x') == 'd')", "ime-stub-default"),
+              "the fallback writes the default");
     }
 
     // ---- generic seton events the engine has no built-in trigger for -----

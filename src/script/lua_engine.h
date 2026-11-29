@@ -45,6 +45,39 @@ class AsbRunner;
 
 class LuaEngine {
 public:
+    // ---- host text input backend ([ime]) ---------------------------------
+    // The original field branch creates a real Win32 EDIT child window and
+    // lets the system IME own composition/candidates (0x1401909c1); the other
+    // branch is an IME overlay it paints itself. A host implements this
+    // interface with the platform text control (NSTextField on macOS,
+    // InputMethodManager/InputConnection on Android); the engine owns the wait
+    // state (4), the rect (ctx+0x98..0xac) and the `varname` writeback.
+    struct TextInputRequest {
+        bool field = false;         // type == "field"
+        float left = 0, top = 0, width = 0, height = 0;  // game/stage coords
+        std::string initial;        // `default` (UTF-8)
+        std::string varname;        // empty = no writeback target
+    };
+    struct TextInputState {
+        std::string text;           // current control text (realtime)
+        std::string composing;      // marked/composition text (overlay branch)
+        bool committed = false;     // Enter/confirm
+        bool closed = false;        // host session ended by itself
+    };
+    class TextInputBackend {
+    public:
+        virtual ~TextInputBackend() = default;
+        virtual void Open(const TextInputRequest &request) = 0;
+        // Every frame while the session is active: keep the control on the
+        // rect (the original pump calls field->slot1 each frame, 0x1400c2995).
+        virtual void SetRect(const TextInputRequest &request) = 0;
+        virtual TextInputState Poll() = 0;
+        virtual void Close() = 0;
+    };
+    void SetTextInputBackend(TextInputBackend *backend) { text_input_backend_ = backend; }
+    bool TextInputActive() const { return text_input_active_; }
+    const TextInputRequest &CurrentTextInput() const { return text_input_request_; }
+
     // `systemIni` supplies screen size / os defaults for the `var` tag.
     // `audio`/`sounds` are non-owning (EngineContext owns them); null means
     // the audio tags no-op (headless/CLI hosts).
@@ -456,6 +489,9 @@ private:
     // queries; [writebacklog] 0x1400d30a0 shares the `write` field.
     bool TagBacklogLayer(const std::string &tag, TagAttrs &m);
     bool TagWriteBacklog(const std::string &tag, TagAttrs &m);
+    // [ime type=field] 0x1400d3a30: opens a host text-input session, parks the
+    // interpreter at wait state 4 and writes the variable named by `varname`.
+    bool TagIme(const std::string &tag, TagAttrs &m);
     bool TagRuby(const std::string &tag, TagAttrs &m);
     bool TagRubyEnd(const std::string &tag, TagAttrs &m);
     bool TagPrint(const std::string &tag, TagAttrs &m);
@@ -749,6 +785,18 @@ private:
     float backlog_margin_[3] = {0, 0, 0};        // +0x398/+0x39c/+0x3a0
     void AppendBacklogPage();                    // rp page boundary
     static bool BacklogFlag(const std::string &value);  // != single "0"
+    // [ime] session state: one at a time (a second [ime] replaces the first,
+    // 0x1400d3dc8-0x1400d3ddb). state 4's entry backs the previous interpreter
+    // state up in ctx+0xc74; our SetWaiting covers the observable contract.
+    void PollTextInput();
+    void FinishTextInput(bool commit, const std::string &text);
+    TextInputBackend *text_input_backend_ = nullptr;
+    bool text_input_active_ = false;
+    bool text_input_finished_ = false;
+    double text_input_opened_ms_ = 0;
+    bool text_input_saved_accept_ = true;
+    TextInputRequest text_input_request_;
+    std::string text_input_written_;
     // `font` tag state: face load-once + per-layer text-area rects.
     // Official semantics: a `font` tag restyles the layer selected by the
     // LAST chgmsg (font_of_), so each message slot keeps its own rect.

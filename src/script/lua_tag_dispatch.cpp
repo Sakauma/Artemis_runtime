@@ -181,6 +181,7 @@ LuaEngine::TagTable() {
         {"vibrate", &LuaEngine::TagNoOp}, {"purchase", &LuaEngine::TagNoOp},
         {"trophy", &LuaEngine::TagNoOp}, {"uidel", &LuaEngine::TagUiDel},
         {"slider", &LuaEngine::TagSlider},
+        {"ime", &LuaEngine::TagIme},
         {"avoid", &LuaEngine::TagAvoid},
         {"lysave", &LuaEngine::TagLySave},
         {"/voice", &LuaEngine::TagNoOp},
