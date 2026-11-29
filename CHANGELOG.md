@@ -62,6 +62,12 @@ All notable changes to this project are recorded here. The format follows
   - Open, documented in §1.5.5: per-layer `prohibit`/`indent`/`wordparts`
     (UI text currently inherits the body's rules), `print` overflow paging,
     the first-selection font reset, `clip`, `mask` and `clickablethreshold`.
+- The animation audit then fixed the two `lytween` differences that change
+  this title's visible behaviour: a tween's completion action (`delete`,
+  `handler=calllua`, `file`/`label`) now runs, and a new tween no longer
+  cancels a same-attribute tween, so "fade out, wait, fade in" sequences work.
+  A delayed tween also writes its `from` when the tag arrives. The remaining
+  `lytween`/`trans`/`anime` differences are listed in ENGINE-REVERSE §1.5.6.
 - The engine's real tag table has **139 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
   name is registered with a handler function in a static initialiser.
