@@ -1621,7 +1621,12 @@ void LuaEngine::DispatchFrameInput() {
                 if(input_.Query(key,InputState::Decide) ||
                    (key==1 && movie_click)) cancel=true;
         }
-        if(cancel) videos_.erase(video_wait_);
+        if(cancel) {
+            // Skipping a movie publishes s.clickskip (0x1400c1f23), which the
+            // framework's trans_flag() reads to decide eqwait vs wt.
+            videos_.erase(video_wait_);
+            sysvals_["clickskip"] = "1";
+        }
         return;
     }
     if (click && (direct_click || !input_.Overridden(1) || input_.Query(1,InputState::Decide)))

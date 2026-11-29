@@ -86,11 +86,15 @@ bool LuaEngine::TagAutoModeEvent(const std::string &tag, TagAttrs &m) {
 }
 
 bool LuaEngine::TagCaption(const std::string &tag, TagAttrs &m) {
-    // [caption data=..] — the original sets the window caption from it; the
-    // title screen shows "HENPRI: HENTAI PRISON - Ver1.0.2" this way.
+    // [caption data=..] — the original sets the window caption from it and
+    // clears the title when `data` is absent (operator[] yields ""), so
+    // [caption] is not a no-op.
+    if (!caption_handler_) {
+        Log(kLogInfo, "caption: no host window caption");
+        return true;
+    }
     const auto it = m.find("data");
-    if (it == m.end() || !caption_handler_) return false;
-    caption_handler_(it->second);
+    caption_handler_(it == m.end() ? std::string() : it->second);
     return true;
 }
 
@@ -205,9 +209,20 @@ bool LuaEngine::TagSetOnPush(const std::string &tag, TagAttrs &m) {
 // soundfinish / automodein/out) keep their own paths; videofinish is
 // intentionally unhandled (no engine hook for it yet).
 bool LuaEngine::TagGenericSetOn(const std::string &tag, TagAttrs &m) {
-    if (!compositor_) return false;
     if (!(tag.rfind("seton", 0) == 0 || tag.rfind("delon", 0) == 0)) return false;
     const std::string key = tag.substr(3); // drop the set/del prefix
+    // key keeps the "on": setonwindowbutton -> "onwindowbutton", the same
+    // shape FireNamedEvent uses for onhidein/onhideout.
+    if (key == "onwindowbutton") {
+        // The original registers one event per window button through the
+        // `button` sub-key (0 close, 1 maximize/restore, 2 minimize).
+        const int button = m.count("button") ? std::atoi(m["button"].c_str()) : 0;
+        if (tag.compare(0, 3, "set") == 0)
+            windowbutton_events_[button] = {m.begin(), m.end()};
+        else
+            windowbutton_events_.erase(button);
+        return true;
+    }
     if (key != "push" && key != "soundfinish" && key != "videofinish" &&
         key != "automodein" && key != "automodeout") {
         if (tag.compare(0, 3, "set") == 0)
@@ -216,6 +231,34 @@ bool LuaEngine::TagGenericSetOn(const std::string &tag, TagAttrs &m) {
             named_events_.erase(key);
     }
     return true;
+}
+
+bool LuaEngine::NotifyWindowButton(int button) {
+    sysvals_["status.windowbutton"] = std::to_string(button);
+    // [avoid windowbutton] policy for the window buttons while avoiding:
+    // 0 = swallow, 1 = pass, 2 = close avoid then continue.
+    if (avoid_on_) {
+        if (avoid_windowbutton_ == 0) return true;
+        if (avoid_windowbutton_ == 2) SetAvoid(false);
+    }
+    const auto it = windowbutton_events_.find(button);
+    if (it == windowbutton_events_.end()) return false;
+    const auto &attrs = it->second;
+    std::vector<std::pair<std::string, std::string>> params(attrs.begin(), attrs.end());
+    const auto fn = attrs.find("function");
+    if (fn != attrs.end() && !fn->second.empty()) {
+        CallEvent(fn->second, params, true);
+        return true;
+    }
+    const auto call = attrs.find("call");
+    if (call != attrs.end() && !call->second.empty() && attrs.count("file")) {
+        const auto label = attrs.find("label");
+        DispatchTag("call", {{"file", attrs.at("file")},
+                             {"label", label == attrs.end() ? std::string() : label->second}},
+                    false);
+        return true;
+    }
+    return false;
 }
 
 } // namespace artc

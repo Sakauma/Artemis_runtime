@@ -277,8 +277,12 @@ bool LuaEngine::TagAnime(const std::string &tag, TagAttrs &m) {
 // image into a dedicated stage slot, toggles the s.status.avoid system
 // variable and pauses the sound/video managers.
 bool LuaEngine::TagAvoid(const std::string &tag, TagAttrs &m) {
-    if (m.count("file")) avoid_file_ = m["file"];
-    if (m.count("windowbutton")) avoid_windowbutton_ = std::atoi(m["windowbutton"].c_str());
+    // An empty file does not replace the stored one (0x1400ca229 only copies a
+    // different, non-empty name); windowbutton is *always* read, and a missing
+    // attribute means 0 (operator[] + atoi, 0x1400ca295).
+    const auto file = m.find("file");
+    if (file != m.end() && !file->second.empty()) avoid_file_ = file->second;
+    avoid_windowbutton_ = std::atoi(m.count("windowbutton") ? m["windowbutton"].c_str() : "0");
     return true;
 }
 

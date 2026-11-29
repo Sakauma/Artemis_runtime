@@ -151,9 +151,31 @@ All notable changes to this project are recorded here. The format follows
   cleared (`glGenTextures` returns 0 without an error there); they now sit
   before the teardown. The host's window-activation callback also checks
   `has_lua()` — it could fire before the Lua engine existed (first run crashed).
-- The engine's real tag table has **139 unique names** (six of them paired
+- The video audit's visible differences: a full-screen movie is skipped while
+  the engine is fast-forwarding (`0x1400e46c2`), `loop` follows the original's
+  "present and not the one-byte string '0'" rule instead of accepting only
+  "1", `skip` defaults to 1 (any input can end an un-annotated movie), a
+  same-id video layer is deleted before it is recreated, and skipping a movie
+  publishes `s.clickskip=1` (the framework's `trans_flag()` reads it).
+- `[setonwindowbutton]`/`[delonwindowbutton]` register one event per `button`
+  (0 close, 1 maximize/restore, 2 minimize) and `NotifyWindowButton` dispatches
+  them, applies the `[avoid windowbutton]` policy and publishes
+  `s.status.windowbutton`; the macOS host routes the real close/minimize/
+  restore notifications through it, so the framework's close handler (save the
+  window size, `store{file="exit"}`, `[exit]`) runs instead of the process
+  dying on the spot.
+- `[caption]` without `data` clears the window title; `[avoid]` keeps its old
+  file when the attribute is empty and always rewrites the windowbutton policy.
+- `tools/tag_registry.py` silently dropped tag names longer than 16 characters
+  (all 17–18 char `seton*`/`delon*`), so the registry had 139 names; relaxed to
+  32 it finds **149** (10 more: `setonwindowbutton`, `setoncommandskipin/out`,
+  `setoncontrolskipin/out` and their `delon*` twins). Coverage is now
+  143/149 ≈ 96%.
+- The engine's real tag table has **149 unique names** (six of them paired
   `/name` tags), not the 75 the four contiguous string blobs suggest: each
-  name is registered with a handler function in a static initialiser.
+  name is registered with a handler function in a static initialiser. The
+  name-length filter in the registry tool originally cut everything past 16
+  characters, hiding the long `seton*`/`delon*` entries; see the note above.
   `tools/tag_registry.py` recovers that map, and it shows ten groups of names
   sharing one handler. Six are now registered here as genuine aliases:
   `sfadein`/`sfadeout`/`sefadein`/`sefadeout` are `splay`/`sstop`/`seplay`/

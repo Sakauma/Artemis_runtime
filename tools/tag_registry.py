@@ -106,7 +106,9 @@ def main():
         name = cstr(va)
         handler = blocks[i + 1][1]
         # Paired tags register with a leading slash (/voice, /font, ...).
-        if not name or not re.fullmatch(r"[a-z/][a-z0-9_/]{0,15}", name):
+        # Engine tag names are lowercase; the longest ones are the
+        # seton*/delon* registry entries (setoncommandskipin is 18 chars).
+        if not name or not re.fullmatch(r"[a-z/][a-z0-9_/]{0,31}", name):
             continue
         if not in_text(handler):
             continue

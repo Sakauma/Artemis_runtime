@@ -427,6 +427,45 @@ int main() {
               "the empty-stack /chgmsg kept the current layer");
     }
 
+    // ---- windowbutton events: per-button registration and dispatch ------
+    // The original registers one [setonwindowbutton] event per `button` and
+    // calls it when the OS reports the window button (0 close, 1 restore,
+    // 2 minimize); a consuming handler keeps the window open.
+    {
+        artc::LuaEngine wb;
+        Check(wb.Init(&packs, ini, "windows", 1280, 720), "lua init for windowbutton");
+        Check(wb.DoString("windowButtons = {};\n"
+                          "function onWindowButton(e, p)\n"
+                          "  windowButtons[#windowButtons+1] = tostring(p.button)\n"
+                          "end", "windowbutton-handler"), "define the windowbutton handler");
+        Check(wb.DispatchTag("setonwindowbutton", {{"button", "0"}, {"handler", "calllua"},
+                                                   {"function", "onWindowButton"}}, false),
+              "register the close button");
+        Check(wb.NotifyWindowButton(0), "the close event is consumed");
+        Check(wb.DoString("assert(#windowButtons == 1 and windowButtons[1] == '0', "
+                          "'n=' .. #windowButtons)", "check-close"),
+              "the close handler runs");
+        Check(!wb.NotifyWindowButton(1), "an unregistered button is not consumed");
+        Check(wb.DispatchTag("setonwindowbutton", {{"button", "2"}, {"handler", "calllua"},
+                                                   {"function", "onWindowButton"}}, false),
+              "register minimize");
+        Check(wb.NotifyWindowButton(2), "the minimize event is consumed");
+        Check(wb.DispatchTag("delonwindowbutton", {{"button", "0"}}, false), "unregister close");
+        Check(!wb.NotifyWindowButton(0), "the close event is free again");
+    }
+
+    // ---- caption: no data clears the window title ------------------------
+    {
+        artc::LuaEngine cap;
+        Check(cap.Init(&packs, ini, "windows", 1280, 720), "lua init for caption");
+        std::string title = "(unset)";
+        cap.SetCaptionHandler([&title](const std::string &t) { title = t; });
+        Check(cap.DispatchTag("caption", {{"data", "HENPRI"}}, false), "caption with data");
+        Check(title == "HENPRI", "the caption is set");
+        Check(cap.DispatchTag("caption", {}, false), "caption without data");
+        Check(title.empty(), "a caption without data clears the title");
+    }
+
     // ---- avoid: parameters stored; the overlay follows activity ----------
     // 0x1400ca1c0 only stores file/windowbutton; setAvoid loads the image into
     // a top-most layer and publishes s.status.avoid.
@@ -436,6 +475,11 @@ int main() {
         Check(av.Init(&packs, ini, "windows", 1280, 720, &comp), "lua init for avoid");
         Check(av.DispatchTag("avoid", {{"file", "track.tga"}, {"windowbutton", "2"}}, false),
               "avoid with a file");
+        // An empty file keeps the old name; windowbutton always rewrites (so a
+        // bare [avoid] resets the policy to 0).
+        Check(av.DispatchTag("avoid", {{"file", ""}}, false), "avoid with an empty file");
+        Check(av.DispatchTag("avoid", {{"file", "track.tga"}, {"windowbutton", "0"}}, false),
+              "avoid with swallow policy");
         Check(!av.AvoidActive(), "avoid starts inactive");
         av.SetAvoid(true);
         Check(av.AvoidActive(), "avoid turns on");

@@ -24,33 +24,54 @@ namespace artc {
 
 bool LuaEngine::TagVideo(const std::string &tag, TagAttrs &m) {
     if (!compositor_) return false;
-    const bool fullscreen=m["id"].empty();
-    const std::string id=fullscreen ? "2147483647.artc_movie" : m["id"];
-    if(m["file"].empty()) { videos_.erase(id); return true; }
-    auto bytes=std::make_shared<std::vector<uint8_t>>();
-    const std::string file=ResolvePackPath(m["file"]);
-    if(!packs_ || !packs_->Read(file,*bytes)) {
-        Log(kLogError,"video: file not found: "+file); return true;
+    // The id attribute decides the branch: present = a video layer, absent =
+    // the full-screen movie (0x1400e46b9). `loop` is "present and not the
+    // one-byte string '0'" (0x1400e4e02) — not just "1".
+    const bool fullscreen = m.find("id") == m.end();
+    const std::string id = fullscreen ? "2147483647.artc_movie" : m["id"];
+    // Full-screen playback is skipped entirely while the engine is skipping
+    // (0x1400e46c2): a fast-forward must not block on a movie.
+    if (fullscreen && skip_allowed_ && skip_mode_) return true;
+    auto loop_of = [&](const char *name) {
+        const auto it = m.find(name);
+        if (it == m.end() || it->second.empty()) return false;
+        return !(it->second.size() == 1 && it->second[0] == '0');
+    };
+    const bool loop = loop_of("loop");
+    if (m["file"].empty()) { videos_.erase(id); return true; }
+    auto bytes = std::make_shared<std::vector<uint8_t>>();
+    const std::string file = ResolvePackPath(m["file"]);
+    if (!packs_ || !packs_->Read(file, *bytes)) {
+        Log(kLogError, "video: file not found: " + file);
+        return true;
     }
     videos_.erase(id);
-    auto player=std::make_unique<VideoPlayer>(*compositor_,*audio_);
-    const auto volume=vars_.find("s.videovol");
-    const int gain=volume==vars_.end() ? 1000 : std::atoi(volume->second.c_str());
-    if(!player->Start(bytes,id,m["loop"]=="1",fullscreen,gain,NowMs())) {
-        Log(kLogError,"video: decoder failed: "+file); return true;
+    // A same-id layer is deleted first, then registered fresh (0x1400e5338):
+    // otherwise alpha/visible/clip from the previous video survive.
+    if (!fullscreen) compositor_->DeleteLayerExact(id);
+    auto player = std::make_unique<VideoPlayer>(*compositor_, *audio_);
+    const auto volume = vars_.find("s.videovol");
+    int gain = volume == vars_.end() ? 1000 : std::atoi(volume->second.c_str());
+    gain = std::clamp(gain, 0, 1000);
+    if (!player->Start(bytes, id, loop, fullscreen, gain, NowMs())) {
+        Log(kLogError, "video: decoder failed: " + file);
+        return true;
     }
-    videos_[id]=std::move(player);
-    if(compositor_) {
-        if(fullscreen) {
-            compositor_->SetVideoSource(id+".1",file,m["loop"]=="1");
-            compositor_->SetVideoCompanion(id+".0");
-        } else compositor_->SetVideoSource(id,file,m["loop"]=="1");
+    videos_[id] = std::move(player);
+    if (fullscreen) {
+        compositor_->SetVideoSource(id + ".1", file, loop);
+        compositor_->SetVideoCompanion(id + ".0");
+    } else {
+        compositor_->SetVideoSource(id, file, loop);
     }
-    if(fullscreen) {
-        video_wait_=id; video_skip_=std::atoi(m["skip"].c_str());
+    if (fullscreen) {
+        video_wait_ = id;
+        // skip defaults to 1: any input can end an un-annotated movie
+        // (0x1400e470f, 0x1400e4954).
+        video_skip_ = m.count("skip") ? std::atoi(m["skip"].c_str()) : 1;
         SetWaiting(true);
     }
-    Log(kLogInfo,"video: playing "+file+(fullscreen ? " fullscreen" : " layer="+id));
+    Log(kLogInfo, "video: playing " + file + (fullscreen ? " fullscreen" : " layer=" + id));
     return true;
 }
 

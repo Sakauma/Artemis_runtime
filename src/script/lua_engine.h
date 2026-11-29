@@ -576,6 +576,7 @@ private:
     bool SliderHit(float x, float y, std::string *id) const;
     bool CallIntFunction(const std::string &fn, int value, bool quiet);
     std::map<std::string, std::map<std::string, std::string>> onsoundfinish_;
+    std::map<int, std::map<std::string, std::string>> windowbutton_events_;
     std::set<std::string> soundfinish_seen_;   // channel observed playing
     // A [trans] tag began a transition; its following wait gates on animation.
     bool transition_wait_ = false;
@@ -704,6 +705,11 @@ public:
     // title that never sends [avoid] has no overlay file and this is a no-op.
     void SetAvoid(bool on);
     bool AvoidActive() const { return avoid_on_; }
+    // Window-button events (close=0, maximize/restore=1, minimize=2): fires the
+    // [setonwindowbutton button=N] handler, applies the [avoid] windowbutton
+    // policy and publishes s.status.windowbutton. Returns true when a handler
+    // consumed the event (the host must not perform its default action).
+    bool NotifyWindowButton(int button);
 };
 
 } // namespace artc

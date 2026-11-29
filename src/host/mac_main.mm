@@ -1001,6 +1001,24 @@ static bool SaveFrameSnapshot() {
     Log(kLogInfo, "mac host: window size " + std::to_string((long long)content.width) + "x" +
                       std::to_string((long long)content.height) + " remembered");
 }
+// Window-button events: the original routes the close button (0), maximize/
+// restore (1) and minimize (2) through [setonwindowbutton] handlers, which is
+// how the framework saves the window size / exits cleanly or blocks closing
+// during a movie. A handler that consumes the event keeps the window open.
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    if (g_engine && g_engine->ctx && g_engine->ctx->has_lua() &&
+        g_engine->ctx->lua().NotifyWindowButton(0))
+        return NO;
+    return YES;
+}
+- (void)windowDidMiniaturize:(NSNotification *)notification {
+    if (g_engine && g_engine->ctx && g_engine->ctx->has_lua())
+        g_engine->ctx->lua().NotifyWindowButton(2);
+}
+- (void)windowDidDeminiaturize:(NSNotification *)notification {
+    if (g_engine && g_engine->ctx && g_engine->ctx->has_lua())
+        g_engine->ctx->lua().NotifyWindowButton(1);
+}
 // [avoid] — the original shows the avoid overlay and pauses sound/video while
 // the app is inactive (setAvoid 0x1400b7f50). The engine handles the overlay
 // and the s.status.avoid variable; a title that never sends [avoid] has an
