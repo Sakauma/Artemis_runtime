@@ -252,15 +252,20 @@ python3 tools/ui_click_sweep.py --game <游戏数据目录> --workers 6
 # 报告: /tmp/ui-sweep/report.md / report.tsv；失败日志: fail-*.log
 ```
 
-覆盖标题、读取、存档、设置、场景、额外、回想、游戏内设置、CG 鉴赏、读取确认框。
-每个按钮点击前后各截一帧并比较 SHA-256：回调触发但画面完全没变的会标为
-`NO_VISIBLE_CHANGE`（当前首轮全部有变化）。消息窗口 dock 暂未自动到达
-（见 `docs/remaining-work.md`）。
+覆盖标题、读取、存档、设置、场景、额外、回想、游戏内设置、CG 鉴赏、读取确认框、
+消息窗口 dock。每个按钮点击前后各截一帧并比较 SHA-256：回调触发但画面完全没变的会标为
+`NO_VISIBLE_CHANGE`（首轮 44 个全部是音频按钮/空槽/锁定 CG/滚动到边界等正常无操作）。
+滑块等 drag 注册用 `--mode drag` 单独拖拽巡检；键盘用 `tools/ui_key_sweep.py` 注入
+方向键/Enter/Esc/PageUp/PageDown 等；存读档往返用 `tools/save_roundtrip.sh`
+（功能通过；含 E-mote 的场景读回后不保证逐像素一致，见 `docs/remaining-work.md`）。
 
 确定性验收（8 帧：标题/剧情/读取/设置/回想/存档/读取确认/CG 鉴赏）：
 
 ```bash
 tools/ab_check.sh [游戏链目录] [artemis-mac]
+tools/save_roundtrip.sh [游戏链目录] [artemis-mac]
+python3 tools/ui_key_sweep.py --game <游戏数据目录>
+python3 tools/ui_click_sweep.py --game <游戏数据目录> --mode drag --only config,gameconfig,backlog
 ```
 
 辅助调试选项：`--hover x,y@frame`（只移动指针，打开 rollover 菜单）、

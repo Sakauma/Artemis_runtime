@@ -66,14 +66,20 @@
 ## 3.5 UI 自动化巡检的覆盖与缺口
 
 - 已自动巡检（`tools/ui_click_sweep.py`）：标题、读取、**存档**、设置、场景、额外、回想（in-game）、
-  游戏内设置（Esc）、CG 鉴赏、读取确认框。2026-11-30 结果（各屏单独跑）：**163 OK /
-  58 FILTERED（框架按禁用/锁定吞掉）/ 22 SKIPPED（退出、删除等破坏性按钮）/ 0 DEAD /
-  0 ERROR**。存档页通过开发用 `--calllua adv_save@frame` 打开，不影响正常游戏路径。
-- 巡检现在对每个按钮做**点击前后截图 SHA-256 比较**；`NO_VISIBLE_CHANGE` 表示“回调跑了但
-  画面没变”。首轮读取页有 3 个：空存档槽 09/10、以及没有快速存档时的 `bt_qload`
-  （都属于游戏状态导致的正常无操作），没有发现“本该有变化却没变”的按钮。
-- 未自动到达：消息窗口 dock（`1.80.mw.bt.dc.*`，需要 hover/flick 组合才能展开，尚未打通）、
-  个别需要剧情进度才解锁的分支界面。游戏内存档页与读取页同一套 `save_click`/格子代码，两页均已巡检。
+  游戏内设置（Esc）、CG 鉴赏、读取确认框、**消息窗口 dock**（`1.80.mw.bt.dc.*`，
+  用 `mwarea_open` 打开）。2026-11-30 全量（带像素差）：**131 OK / 59 FILTERED /
+  32 SKIPPED / 44 NO_VISIBLE_CHANGE / 0 DEAD / 0 ERROR**。
+- `NO_VISIBLE_CHANGE` 逐个核查过：36 个是 extra BGM（纯音频）、2 个是未解锁 CG、
+  3 个是空存档槽/无快速存档、6 个是回想页在顶/底边界的滚动/日志项；均为正常无操作。
+- 拖拽巡检（`--mode drag`）：配置/游戏内设置 4 个滑块 + 回想滑块 = 5 个 `DRAG_OK`；
+  1 个 `DRAG_MISS`：回想全屏透明拖拽层 `500.0.drag` 被上层文字挡住、没有开始拖拽
+  （回想“拖动滚动”未验证，属已知覆盖缺口，不是按钮失效）。
+- 键盘巡检（`tools/ui_key_sweep.py`）：7 屏 × 11 键，35 个 `BOUND`、42 个 `UNBOUND`、
+  **0 ERROR**；方向键/Table/Backspace 在本作菜单里本来就没绑定，Enter/Esc/PageUp/PageDown/Space 可用。
+- 存读档往返（`tools/save_roundtrip.sh`）：读 save0003 → 在存档页写入空槽 09 →
+  新进程读回 save0009，**功能通过**（dat/png 写入、checkpoint restored、无 Lua 错误）。
+  读回画面与源存档同帧不逐像素一致（多出 UI 层、丢失 E-mote 动态部件），
+  这是已记录的 E-mote 恢复限制，不是新问题。
 - 巡检只验证“点击后框架动作函数被调用 + 无 Lua 错误”，不判断游戏内状态/画面是否符合预期；
   逐像素仍需原版对照。
 

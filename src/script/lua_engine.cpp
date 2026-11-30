@@ -1615,17 +1615,19 @@ bool LuaEngine::FindLayerEvent(const std::string &id, const std::string &type,
 bool LuaEngine::DumpUiClickables(const std::string &path) const {
     std::ofstream out(path);
     if (!out) return false;
-    out << "id\tx\ty\tw\th\tcx\tcy\tkey\tname\tfunction\tclick\tover\tout\thit\n";
+    out << "id\tx\ty\tw\th\tcx\tcy\tkey\tname\tfunction\tclick\tover\tout\thit\tkind\n";
     if (!compositor_) return true;
     for (const auto &by_id : lyevents_) {
         for (const auto &by_type : by_id.second) {
-            if (by_type.first != "click") continue;
+            // click rows drive the button sweep; drag rows let the driver
+            // exercise sliders/pins (dragin/dragout are phases, not targets).
+            if (by_type.first != "click" && by_type.first != "drag") continue;
             const LyeventEntry &entry = by_type.second;
             if (!entry.has_handler || !entry.enabled) continue;
             // Effective state includes the newest mode tag on the owner's
             // ancestor chain (button groups disable/enable whole ranges):
             // skip rows FindLayerEvent would not dispatch either.
-            if (!FindLayerEvent(by_id.first, "click", nullptr)) continue;
+            if (!FindLayerEvent(by_id.first, by_type.first, nullptr)) continue;
             const Layer *layer = nullptr;
             for (const auto &l : compositor_->Layers())
                 if (l.id == by_id.first) { layer = &l; break; }
@@ -1645,7 +1647,8 @@ bool LuaEngine::DumpUiClickables(const std::string &path) const {
             out << by_id.first << '\t' << x << '\t' << y << '\t' << w << '\t' << h
                 << '\t' << cx << '\t' << cy << '\t' << attr("key") << '\t'
                 << attr("name") << '\t' << attr("function") << '\t' << attr("click")
-                << '\t' << attr("over") << '\t' << attr("out") << '\t' << hit << '\n';
+                << '\t' << attr("over") << '\t' << attr("out") << '\t' << hit
+                << '\t' << by_type.first << '\n';
         }
     }
     return static_cast<bool>(out);

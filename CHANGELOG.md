@@ -20,6 +20,13 @@ All notable changes to this project are recorded here. The format follows
   (disabled/locked), 22 SKIPPED (quit/delete), 0 dead, 0 errors.
 - `tools/ab_check.sh` freezes eight deterministic acceptance frames (title, story,
   load/save/config/backlog/CG UI, load-confirm result) and verifies their SHA-256.
+- `tools/ui_click_sweep.py --mode drag` drags every registered drag target (sliders,
+  pins); `--ui-dump` now carries `kind=drag` rows. `tools/ui_key_sweep.py` injects
+  navigation keys per screen. `tools/save_roundtrip.sh` performs a full
+  load→save-to-empty-slot→reload round trip with isolated saves.
+- Host dev options gained `--hover`, `--calllua` and `--flick` earlier; the audit
+  uses `--calllua mwarea_open` for the message-window dock and `adv_save` for the
+  in-game save page.
 
 ### Script runtime
 

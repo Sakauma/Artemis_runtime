@@ -48,6 +48,10 @@ SCREENS = {
     # reaches it through the framework's own adv_save() entry point.
     "save":     {"load": "save0003.dat@2500", "calls": [("adv_save", 3300)],
                  "dump": 3500, "click": 3550, "end": 3850},
+    # ADV message-window dock: opened through the framework's own mwarea_open()
+    # (the hover path that a real mouse takes).
+    "advdock":  {"load": "save0003.dat@2500", "calls": [("mwarea_open", 3300)],
+                 "dump": 3350, "click": 3400, "end": 3700},
 }
 
 SKIP_KEY_PREFIX = ("bt_exit", "bt_del", "bt_delete", "del", "bt_update", "bt_url")
@@ -58,7 +62,8 @@ HIT_RE = re.compile(r"click: hit='([^']*)' registered=(\w+)")
 
 def run_one(binary, game, save_dir, out_dir, tag, nav, click_xy, dump_frame,
             click_frame, end_frame, dump_path=None, timeout=120,
-            load_slot=None, keys=None, calls=None, snapshots=None, hover=None):
+            load_slot=None, keys=None, calls=None, snapshots=None, hover=None,
+            drag=None):
     cmd = [binary, game, "--os", "windows", "--save-dir", save_dir,
            "--window", "800x450", "--frames", str(end_frame)]
     if load_slot:
@@ -71,6 +76,8 @@ def run_one(binary, game, save_dir, out_dir, tag, nav, click_xy, dump_frame,
         cmd += ["--calllua", f"{fn}@{f}"]
     if hover is not None:
         cmd += ["--hover", f"{hover[0]},{hover[1]}@{hover[2]}"]
+    if drag is not None:
+        cmd += ["--flick", f"{drag[0][0]},{drag[0][1]},{drag[1][0]},{drag[1][1]}@{drag[2]}"]
     for (path, f) in (snapshots or []):
         cmd += ["--snapshot", f"{path}@{f}"]
     if click_xy is not None:
@@ -101,6 +108,7 @@ def parse_clickables(txt):
             "h": float(p[4]), "cx": float(p[5]), "cy": float(p[6]),
             "key": p[7], "name": p[8], "function": p[9], "click": p[10],
             "over": p[11], "out": p[12], "hit": p[13],
+            "kind": p[14] if len(p) > 14 else "click",
         })
     return rows
 
@@ -160,6 +168,35 @@ def classify(txt, click_xy):
     return "OK", f"hit {hit}; action={action}; calls={calls[:10]}"
 
 
+def classify_drag(txt, drag_xy):
+    tap = f"scripted flick {drag_xy[0]},{drag_xy[1]}"
+    lines = txt.splitlines()
+    start = None
+    for i, l in enumerate(lines):
+        if tap in l:
+            start = i
+    if start is None:
+        return "DRAG_MISS", "flick not injected"
+    tail = lines[start:]
+    began = any("drag: begin" in l for l in tail)
+    calls = []
+    error = None
+    for l in tail:
+        m = CALL_RE.search(l)
+        if m:
+            calls.append(m.group(1))
+        if "lua exec:" in l or "[ERROR] event " in l:
+            error = l.strip()
+    if error:
+        return "DRAG_ERROR", error[:300]
+    if not began:
+        return "DRAG_MISS", f"no drag: begin; calls={calls[:8]}"
+    fn = [c for c in calls if "drag" in c.lower()]
+    if not fn:
+        return "DRAG_DEAD", f"drag began but no drag handler call; calls={calls[:10]}"
+    return "DRAG_OK", f"drag began; calls={calls[:10]}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--binary", default="build-mac/artemis-mac")
@@ -167,6 +204,8 @@ def main():
     ap.add_argument("--out", default="/tmp/ui-sweep")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--only", default="", help="comma separated screen names")
+    ap.add_argument("--mode", choices=("click", "drag"), default="click",
+                    help="click clicks each button; drag drags each drag registration")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
@@ -216,9 +255,13 @@ def main():
     seen = set()
     for screen in screens:
         for r in screen_rows.get(screen, []):
-            target = r["hit"] or r["id"]
+            if args.mode == "click" and r.get("kind", "click") != "click":
+                continue
+            if args.mode == "drag" and r.get("kind") != "drag":
+                continue
+            target = (r["hit"] or r["id"]) if args.mode == "click" else r["id"]
             key = r["key"]
-            if any(key.startswith(p) for p in SKIP_KEY_PREFIX):
+            if args.mode == "click" and any(key.startswith(p) for p in SKIP_KEY_PREFIX):
                 report.append((screen, r["id"], target, key, "SKIPPED", "destructive/quit key"))
                 continue
             uniq = (screen, target, key)
@@ -237,14 +280,29 @@ def main():
         for p in (pre, post):
             if os.path.exists(p):
                 os.unlink(p)
-        rc, txt = run_one(args.binary, args.game, save_dir, args.out, screen,
-                          cfg.get("nav", []), (cx, cy), cfg["dump"], cfg["click"],
-                          cfg["end"], None, 120, cfg.get("load"),
-                          cfg.get("keys"), cfg.get("calls"),
-                          [(pre, max(0, cfg["click"] - 20)),
-                           (post, cfg["click"] + 90)],
-                          (cx, cy, max(0, cfg["click"] - 40)))
-        status, detail = classify(txt, (cx, cy))
+        if args.mode == "drag":
+            # Drag registrations are pins/tracks: press the center, move 60px
+            # along the axis named by the handler (X/Y).
+            fn = r.get("function", "")
+            ex = cx + (60 if "X" in fn else 0)
+            ey = cy + (60 if "Y" in fn else 0)
+            rc, txt = run_one(args.binary, args.game, save_dir, args.out, screen,
+                              cfg.get("nav", []), None, cfg["dump"], cfg["click"],
+                              cfg["end"], None, 120, cfg.get("load"),
+                              cfg.get("keys"), cfg.get("calls"),
+                              [(pre, max(0, cfg["click"] - 20)),
+                               (post, cfg["click"] + 90)],
+                              None, [(cx, cy), (ex, ey), cfg["click"]])
+            status, detail = classify_drag(txt, (cx, cy))
+        else:
+            rc, txt = run_one(args.binary, args.game, save_dir, args.out, screen,
+                              cfg.get("nav", []), (cx, cy), cfg["dump"], cfg["click"],
+                              cfg["end"], None, 120, cfg.get("load"),
+                              cfg.get("keys"), cfg.get("calls"),
+                              [(pre, max(0, cfg["click"] - 20)),
+                               (post, cfg["click"] + 90)],
+                              (cx, cy, max(0, cfg["click"] - 40)))
+            status, detail = classify(txt, (cx, cy))
         same = False
         if os.path.exists(pre) and os.path.exists(post):
             h1 = hashlib.sha256(open(pre, "rb").read()).hexdigest()
@@ -272,7 +330,7 @@ def main():
             res, txt = fut.result()
             results.append(res)
             print(f"[{res[4]}] {res[0]} {res[1]} key={res[3]} :: {res[5][:160]}", flush=True)
-            if res[4] in ("DEAD", "ERROR"):
+            if res[4] in ("DEAD", "ERROR", "DRAG_DEAD", "DRAG_ERROR", "DRAG_MISS"):
                 path = os.path.join(args.out, f"fail-{res[0]}-{res[1]}.log".replace("/", "_"))
                 open(path, "w", encoding="utf-8").write(txt)
 
@@ -302,7 +360,8 @@ def main():
                 f.write(f"| `{rid}` | `{hit}` | `{key}` | **{status}** | {detail.replace('|','/')} |\n")
             f.write("\n")
     print(f"\nreport: {md}\ncounts: {counts}", flush=True)
-    bad = counts.get("DEAD", 0) + counts.get("ERROR", 0)
+    bad = (counts.get("DEAD", 0) + counts.get("ERROR", 0) +
+           counts.get("DRAG_DEAD", 0) + counts.get("DRAG_ERROR", 0))
     return 1 if bad else 0
 
 

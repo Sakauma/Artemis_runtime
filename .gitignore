@@ -29,3 +29,6 @@ savedata/
 # Synthetic regression tones, described in tests/data/README.md.
 !tests/data/tone_a.ogg
 !tests/data/tone_b.ogg
+
+# Python bytecode from the audit tools
+tools/__pycache__/
