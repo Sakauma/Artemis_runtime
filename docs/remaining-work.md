@@ -78,7 +78,7 @@
   **0 ERROR**；方向键/Table/Backspace 在本作菜单里本来就没绑定，Enter/Esc/PageUp/PageDown/Space 可用。
 - 存读档往返（`tools/save_roundtrip.sh`）：读 save0003 → 在存档页写入空槽 09 →
   新进程读回 save0009，**功能通过**（dat/png 写入、checkpoint restored、无 Lua 错误）。
-  读回画面与源存档同帧不逐像素一致（多出 UI 层、丢失 E-mote 动态部件），
+  读回画面与源存档同帧不逐像素一致（多出 `zzamask` 遮罩层、缺少 E-mote 动态部件），
   这是已记录的 E-mote 恢复限制，不是新问题。
 - 巡检只验证“点击后框架动作函数被调用 + 无 Lua 错误”，不判断游戏内状态/画面是否符合预期；
   逐像素仍需原版对照。
