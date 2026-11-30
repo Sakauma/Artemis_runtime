@@ -1444,6 +1444,67 @@ int main() {
               "the dump carries id/key/name for the clickable layer");
     }
 
+    // ---- drag: transparent drag surface fallback + filtered dragin ------
+    // The backlog's full-screen 500.0.drag sits below its text, so the exact
+    // hit is a text layer; BeginDrag must fall back to the topmost layer with
+    // a drag event. If the framework's event filter consumes dragin, the drag
+    // must not start (moving the transparent surface would shift the UI).
+    {
+        artc::Compositor dc;
+        dc.Init(800, 600);
+        artc::LuaEngine de;
+        Check(de.Init(&packs, ini, "windows", 800, 600, &dc), "lua init for drag surface");
+        Check(de.DoString(
+                  "dragIn=0; dragMoves=0; dragOut=0;"
+                  "function dragInFn() dragIn=dragIn+1 end;"
+                  "function dragMoveFn() dragMoves=dragMoves+1 end;"
+                  "function dragOutFn() dragOut=dragOut+1 end;"
+                  "e:tag{'lyc', id='drag.base', width='200', height='200', color='00000000'};"
+                  "e:tag{'lyprop', id='drag.base', left='0', top='0',"
+                  " draggable='1', dragarea='0,0,800,600'};"
+                  "e:tag{'lyc', id='drag.top', width='200', height='200', color='ff0000'};"
+                  "e:tag{'lyprop', id='drag.top', left='0', top='0'};"
+                  "e:tag{'lyevent', id='drag.base', type='dragin', handler='calllua',"
+                  " ['function']='dragInFn'};"
+                  "e:tag{'lyevent', id='drag.base', type='drag', handler='calllua',"
+                  " ['function']='dragMoveFn'};"
+                  "e:tag{'lyevent', id='drag.base', type='dragout', handler='calllua',"
+                  " ['function']='dragOutFn'}", "drag-setup"),
+              "create the transparent drag surface");
+        de.BeginDrag(50, 50);
+        de.DragMove(150, 120);
+        de.EndDrag();
+        Check(de.DoString("assert(dragIn==1 and dragMoves==1 and dragOut==1,"
+                          " 'i='..dragIn..' m='..dragMoves..' o='..dragOut)", "drag-run"),
+              "a press over the text child starts the underlying drag surface");
+        Check(dc.GetLayerInfo("drag.base").left == 100 &&
+              dc.GetLayerInfo("drag.base").top == 70,
+              "the fallback drag moves the surface by the pointer delta");
+
+        artc::Compositor dc2;
+        dc2.Init(800, 600);
+        artc::LuaEngine de2;
+        Check(de2.Init(&packs, ini, "windows", 800, 600, &dc2), "lua init for filtered drag");
+        Check(de2.DoString(
+                  "fDragIn=0;"
+                  "function fIn() fDragIn=fDragIn+1 end;"
+                  "e:setEventFilter(function(nm,p) return 1 end);"
+                  "e:tag{'lyc', id='drag.base', width='200', height='200', color='00000000'};"
+                  "e:tag{'lyprop', id='drag.base', left='0', top='0',"
+                  " draggable='1', dragarea='0,0,800,600'};"
+                  "e:tag{'lyc', id='drag.top', width='200', height='200', color='ff0000'};"
+                  "e:tag{'lyevent', id='drag.base', type='dragin', handler='calllua',"
+                  " ['function']='fIn'}", "filtered-drag-setup"),
+              "create the filtered drag surface");
+        de2.BeginDrag(50, 50);
+        de2.DragMove(150, 120);
+        de2.EndDrag();
+        Check(de2.DoString("assert(fDragIn==0)", "filtered-drag"),
+              "a filtered dragin does not fire");
+        Check(dc2.GetLayerInfo("drag.base").left == 0,
+              "a filtered drag must not move the transparent surface");
+    }
+
     // ---- setonclick and lyevent write the same ILayer event slot ---------
     // 0x1400df54a → ILayer::SetEvent 0x1400a4a50, the same slots [lyevent]
     // uses; the newest registration wins and the Lua filter receives the

@@ -72,8 +72,10 @@
 - `NO_VISIBLE_CHANGE` 逐个核查过：36 个是 extra BGM（纯音频）、2 个是未解锁 CG、
   3 个是空存档槽/无快速存档、6 个是回想页在顶/底边界的滚动/日志项；均为正常无操作。
 - 拖拽巡检（`--mode drag`）：配置/游戏内设置 4 个滑块 + 回想滑块 = 5 个 `DRAG_OK`；
-  1 个 `DRAG_MISS`：回想全屏透明拖拽层 `500.0.drag` 被上层文字挡住、没有开始拖拽
-  （回想“拖动滚动”未验证，属已知覆盖缺口，不是按钮失效）。
+  1 个 `DRAG_MISS`：回想全屏透明拖拽层 `500.0.drag`——它的 dragin 注册没有 `name/key`，
+  框架 `event_lyevent` 在 `btn.name` 存在时按“按钮组不匹配”返回 1 吞掉 dragin，
+  所以拖拽不启动。这是框架门控（PC 鼠标路径），不是死按钮；移植侧已保证被过滤的 drag
+  不会移动透明层（避免副作用）。
 - 键盘巡检（`tools/ui_key_sweep.py`）：7 屏 × 11 键，35 个 `BOUND`、42 个 `UNBOUND`、
   **0 ERROR**；方向键/Table/Backspace 在本作菜单里本来就没绑定，Enter/Esc/PageUp/PageDown/Space 可用。
 - 存读档往返（`tools/save_roundtrip.sh`）：读 save0003 → 在存档页写入空槽 09 →

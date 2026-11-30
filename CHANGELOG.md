@@ -27,6 +27,10 @@ All notable changes to this project are recorded here. The format follows
 - Host dev options gained `--hover`, `--calllua` and `--flick` earlier; the audit
   uses `--calllua mwarea_open` for the message-window dock and `adv_save` for the
   in-game save page.
+- Drag dispatch: when the pressed point is a decorative child, `BeginDrag` now
+  falls back to the topmost layer at that point owning dragin/drag (transparent
+  full-screen drag surfaces). If the framework's event filter consumes dragin,
+  the drag does not start at all, so a filtered surface is never moved.
 
 ### Script runtime
 

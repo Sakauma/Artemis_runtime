@@ -30,6 +30,7 @@
 #include <cmath>
 #include <limits>
 #include <ctime>
+#include <climits>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -2047,9 +2048,50 @@ void LuaEngine::BeginDrag(float x, float y) {
         }
     }
     if (drag_id_.empty() && compositor_) {
-        const std::string id = compositor_->HitLayer(x, y);
-        const auto info = compositor_->GetLayerInfo(id);
+        std::string id = compositor_->HitLayer(x, y);
+        auto info = compositor_->GetLayerInfo(id);
+        if (!info.found || !info.draggable) {
+            // Transparent drag surfaces (the backlog's full-screen 500.0.drag)
+            // sit below the text they scroll, so the exact hit is a text layer.
+            // The original routes a press over such a surface to the topmost
+            // layer at that point that owns dragin/drag, regardless of the
+            // decorative child above it. Do the same here.
+            std::string best;
+            int best_z = INT_MIN;
+            for (const auto &l : compositor_->Layers()) {
+                float ex = 0, ey = 0, ew = 0, eh = 0, ea = 0;
+                bool ev = false;
+                compositor_->EffectiveRect(l, &ex, &ey, &ew, &eh, &ea, &ev);
+                if (!ev || ea <= 0 || ew <= 0 || eh <= 0) continue;
+                if (x < ex || x > ex + ew || y < ey || y > ey + eh) continue;
+                std::vector<std::pair<std::string, std::string>> attrs;
+                std::string tag_name = "lyevent";
+                if (!FindLayerEvent(l.id, "dragin", &attrs, &tag_name) &&
+                    !FindLayerEvent(l.id, "drag", &attrs, &tag_name)) continue;
+                if (best.empty() || l.z >= best_z) {
+                    best = l.id;
+                    best_z = l.z;
+                }
+            }
+            if (!best.empty()) {
+                id = best;
+                info = compositor_->GetLayerInfo(id);
+            }
+        }
         if (info.found && info.draggable) {
+            std::vector<std::pair<std::string, std::string>> attrs;
+            std::string tag_name = "lyevent";
+            const bool has_dragin = FindLayerEvent(id, "dragin", &attrs, &tag_name);
+            const int drag_filter = has_dragin ? FilterEvent(tag_name, attrs) : 0;
+            // A filtered dragin means the framework refused this drag (for
+            // example the backlog's 500.0.drag registration carries no button
+            // name, so event_lyevent consumes it when btn.name is set). Do not
+            // start the drag: moving a full-screen transparent surface without
+            // its handlers would shift the layout behind the UI.
+            if (has_dragin && drag_filter != 0) {
+                Log(kLogInfo, "drag: dragin filtered; ignoring " + id);
+                return;
+            }
             drag_id_ = id;
             drag_moved_ = false;
             drag_origin_x_ = x; drag_origin_y_ = y;
@@ -2057,10 +2099,7 @@ void LuaEngine::BeginDrag(float x, float y) {
             Log(kLogInfo, "drag: begin " + id + " off=" +
                               std::to_string((int)info.left) + "," +
                               std::to_string((int)info.top));
-            std::vector<std::pair<std::string, std::string>> attrs;
-            std::string tag_name = "lyevent";
-            if (FindLayerEvent(id, "dragin", &attrs, &tag_name) &&
-                FilterEvent(tag_name, attrs) == 0) {
+            if (has_dragin) {
                 bool fired = false;
                 for (const auto &kv : attrs)
                     if (kv.first == "function" && !kv.second.empty()) {
@@ -3216,7 +3255,7 @@ int LuaEngine::FilterTag(const std::string &tag,
         result = 2;
     }
     lua_pop(L_, 1);
-    return result;
+        return result;
 }
 
 int LuaEngine::l_setTagFilter(lua_State *L) {
