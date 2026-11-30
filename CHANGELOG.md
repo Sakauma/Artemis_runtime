@@ -14,9 +14,12 @@ All notable changes to this project are recorded here. The format follows
   backs the dump.
 - `tools/ui_click_sweep.py` enumerates every clickable layer per screen, clicks each
   one in an isolated process (copied save dir) and classifies OK / FILTERED (framework
-  disables it) / DEAD (hit but no action) / ERROR. First sweep of title/load/save/
+  disables it) / DEAD (hit but no action) / ERROR / NO_VISIBLE_CHANGE (handler ran but
+  the before/after screenshots are identical). First sweep of title/load/save/
   scenario/config/extra/backlog/gameconfig/gallery/confirm: 163 OK, 58 FILTERED
   (disabled/locked), 22 SKIPPED (quit/delete), 0 dead, 0 errors.
+- `tools/ab_check.sh` freezes eight deterministic acceptance frames (title, story,
+  load/save/config/backlog/CG UI, load-confirm result) and verifies their SHA-256.
 
 ### Script runtime
 

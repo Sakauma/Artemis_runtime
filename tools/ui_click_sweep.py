@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import hashlib
 
 SCREENS = {
     "title":    {"nav": [], "dump": 1650, "click": 1700, "end": 1950},
@@ -57,7 +58,7 @@ HIT_RE = re.compile(r"click: hit='([^']*)' registered=(\w+)")
 
 def run_one(binary, game, save_dir, out_dir, tag, nav, click_xy, dump_frame,
             click_frame, end_frame, dump_path=None, timeout=120,
-            load_slot=None, keys=None, calls=None):
+            load_slot=None, keys=None, calls=None, snapshots=None, hover=None):
     cmd = [binary, game, "--os", "windows", "--save-dir", save_dir,
            "--window", "800x450", "--frames", str(end_frame)]
     if load_slot:
@@ -68,6 +69,10 @@ def run_one(binary, game, save_dir, out_dir, tag, nav, click_xy, dump_frame,
         cmd += ["--key", f"{k}@{f}"]
     for (fn, f) in (calls or []):
         cmd += ["--calllua", f"{fn}@{f}"]
+    if hover is not None:
+        cmd += ["--hover", f"{hover[0]},{hover[1]}@{hover[2]}"]
+    for (path, f) in (snapshots or []):
+        cmd += ["--snapshot", f"{path}@{f}"]
     if click_xy is not None:
         cmd += ["--tap", f"{click_xy[0]},{click_xy[1]}@{click_frame}"]
     if dump_path:
@@ -226,11 +231,35 @@ def main():
         screen, r = task
         cfg = SCREENS[screen]
         cx, cy = int(round(r["cx"])), int(round(r["cy"]))
+        stem = f"shot-{screen}-{r['id']}-{cx}-{cy}".replace("/", "_")
+        pre = os.path.join(args.out, stem + "-pre.png")
+        post = os.path.join(args.out, stem + "-post.png")
+        for p in (pre, post):
+            if os.path.exists(p):
+                os.unlink(p)
         rc, txt = run_one(args.binary, args.game, save_dir, args.out, screen,
                           cfg.get("nav", []), (cx, cy), cfg["dump"], cfg["click"],
                           cfg["end"], None, 120, cfg.get("load"),
-                          cfg.get("keys"), cfg.get("calls"))
+                          cfg.get("keys"), cfg.get("calls"),
+                          [(pre, max(0, cfg["click"] - 20)),
+                           (post, cfg["click"] + 90)],
+                          (cx, cy, max(0, cfg["click"] - 40)))
         status, detail = classify(txt, (cx, cy))
+        same = False
+        if os.path.exists(pre) and os.path.exists(post):
+            h1 = hashlib.sha256(open(pre, "rb").read()).hexdigest()
+            h2 = hashlib.sha256(open(post, "rb").read()).hexdigest()
+            same = h1 == h2
+            for p in (pre, post):
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+        if status == "OK" and same:
+            status = "NO_VISIBLE_CHANGE"
+            detail += "; screenshots identical before/after"
+        elif status == "OK":
+            detail += "; screenshot changed"
         if status in ("DEAD", "ERROR") and rc != 0 and "timeout" not in txt:
             status = "ERROR"
             detail += f"; process rc={rc}"

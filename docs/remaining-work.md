@@ -10,11 +10,21 @@
 
 - 注册表 **149/149** 个标签名全部有实现。
 - 三套回归各 **36/36**：默认、Linux 形态（`HEADLESS/NULL`）、ASan；CGL/compositor 回归通过。
-- macOS 宿主构建通过；确定性 A/B（`ARTC_FIXED_CLOCK=1`）：
-  - 标题帧 @600：`8749fb33796d8c01b1790dc93527b652dbfa07f463f39f818a80288e160feed9`
-  - 剧情帧 @3150（`--load-slot save0003.dat@2500`）：`04747fd9b871324fda0745f2faec5b487ef62a5518155f8fe14f4bfb264846ce`
-  - 标题哈希在 2026-11-30 的 B2 修正后**重新冻结**：runner 从"每帧 4 条"改为原版的
-    "跑到等待态"（`0x1400c083c`），旧标题基线是在错误节奏下录的。
+- macOS 宿主构建通过；确定性验收 **8 帧**（`tools/ab_check.sh`，`ARTC_FIXED_CLOCK=1`）：
+
+  | 名称 | 参数 | 期望 SHA-256 |
+  |---|---|---|
+  | title @600 | `--frames 700` | `8749fb33796d8c01b1790dc93527b652dbfa07f463f39f818a80288e160feed9` |
+  | story @3150 | `--frames 3200 --load-slot save0003.dat@2500` | `04747fd9b871324fda0745f2faec5b487ef62a5518155f8fe14f4bfb264846ce` |
+  | loadui @1900 | `--frames 2000 --tap 440,845@1700` | `57f61fc7942d66f65e4c83caf7fb12567739733afd1c31fa4fcc2898a92e50f0` |
+  | configui @1900 | `--frames 2000 --tap 1250,845@1700` | `fc334fb4a14ec5824802450e8252f60a0cb6e6bae761aad3d67be2f75e5d395e` |
+  | backlog @3500 | `--frames 3700 --load-slot save0003.dat@2500 --key 151@3300` | `b21889d438da60d0a8948ae20da76205d28d5f18ce8e28bf9385bd00969ba659` |
+  | saveui @3500 | `--frames 3700 --load-slot save0003.dat@2500 --calllua adv_save@3300` | `ed45d8d2ded38813d04e47a378191791dcbf12d58058feec24bcc606cdb8b375` |
+  | loadyes @2500 | `--frames 2700 --tap 440,845@1700 --tap 192,370@2000 --tap 699,523@2250` | `a784a387e91912096d3dbc71da2a985fa4fff3b4df6e03bd2dd4dd27bdea3d9c` |
+  | gallery @2400 | `--frames 2600 --tap 1110,845@1700 --tap 1448,216@2000` | `c415593fe1e03ac5e572c04f4cc4514103979c5b0df5afb91ae6a01663ecd697` |
+
+  - 标题基线在 2026-11-30 的 B2 修正后**重新冻结**（旧基线是“每帧 4 条”错误节奏下录的）；
+    新增的 6 个 UI 帧同批冻结。直接跑 `tools/ab_check.sh` 即可全部比对。
 - 唯一实测作品是 **HENPRI**；没有测试过其他游戏。
 
 ## 1. 代码层未完成（已知、非阻塞本作通关）
@@ -59,6 +69,9 @@
   游戏内设置（Esc）、CG 鉴赏、读取确认框。2026-11-30 结果（各屏单独跑）：**163 OK /
   58 FILTERED（框架按禁用/锁定吞掉）/ 22 SKIPPED（退出、删除等破坏性按钮）/ 0 DEAD /
   0 ERROR**。存档页通过开发用 `--calllua adv_save@frame` 打开，不影响正常游戏路径。
+- 巡检现在对每个按钮做**点击前后截图 SHA-256 比较**；`NO_VISIBLE_CHANGE` 表示“回调跑了但
+  画面没变”。首轮读取页有 3 个：空存档槽 09/10、以及没有快速存档时的 `bt_qload`
+  （都属于游戏状态导致的正常无操作），没有发现“本该有变化却没变”的按钮。
 - 未自动到达：消息窗口 dock（`1.80.mw.bt.dc.*`，需要 hover/flick 组合才能展开，尚未打通）、
   个别需要剧情进度才解锁的分支界面。游戏内存档页与读取页同一套 `save_click`/格子代码，两页均已巡检。
 - 巡检只验证“点击后框架动作函数被调用 + 无 Lua 错误”，不判断游戏内状态/画面是否符合预期；
