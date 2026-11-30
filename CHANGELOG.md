@@ -24,6 +24,10 @@ All notable changes to this project are recorded here. The format follows
   pins); `--ui-dump` now carries `kind=drag` rows. `tools/ui_key_sweep.py` injects
   navigation keys per screen. `tools/save_roundtrip.sh` performs a full
   load→save-to-empty-slot→reload round trip with isolated saves.
+- `tools/save_audit.py` + host `--savetag file@frame`: load every save, write an
+  ARCV copy without opening the save UI, reload it and compare SSIM/layers. First
+  run (8 saves): 3 lose the E-mote face layers (`1.80.mw.bb.2*`), the rest are
+  within noise; details in docs/remaining-work.md.
 - Host dev options gained `--hover`, `--calllua` and `--flick` earlier; the audit
   uses `--calllua mwarea_open` for the message-window dock and `adv_save` for the
   in-game save page.

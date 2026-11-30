@@ -266,6 +266,7 @@ tools/ab_check.sh [游戏链目录] [artemis-mac]
 tools/save_roundtrip.sh [游戏链目录] [artemis-mac]
 python3 tools/ui_key_sweep.py --game <游戏数据目录>
 python3 tools/ui_click_sweep.py --game <游戏数据目录> --mode drag --only config,gameconfig,backlog
+python3 tools/save_audit.py --game <游戏数据目录>     # 逐个存档做原生 vs ARCV 读回对比
 ```
 
 辅助调试选项：`--hover x,y@frame`（只移动指针，打开 rollover 菜单）、

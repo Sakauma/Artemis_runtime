@@ -101,6 +101,10 @@ struct ScriptedKey {
     long long frame = 0;
 };
 std::vector<ScriptedKey> g_scripted_keys;
+// Dev-only save tag: `--savetag file.dat@frame` dispatches the engine [save]
+// tag directly, bypassing the UI (the framework's onSave=store is registered
+// at boot). Used to audit save/reload independently of menu availability.
+std::vector<std::pair<long long, std::string>> g_scripted_saves;
 // Dev-only Lua call: `--calllua fn@frame` invokes a global Lua function with no
 // arguments (framework entry points such as adv_save/mwdock_show) so UI screens
 // that need a hover/flick gesture can be reached by the audit driver.
@@ -711,6 +715,17 @@ struct Engine {
                     ctx->lua().SetTouchCount(0);
                     ctx->lua().ClickAt(it->x, it->y);
                     it = g_scripted_taps.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            // Dev-only save tags (--savetag file@frame).
+            for (auto it = g_scripted_saves.begin(); it != g_scripted_saves.end();) {
+                if (it->first == g_frame_index) {
+                    Log(kLogInfo, "mac host: savetag " + it->second + " @" +
+                                      std::to_string(g_frame_index));
+                    ctx->lua().DispatchTag("save", {{"file", it->second}}, false);
+                    it = g_scripted_saves.erase(it);
                 } else {
                     ++it;
                 }
@@ -1503,6 +1518,7 @@ int main(int argc, char **argv) {
                          "  [--save-dir path] [--window WxH] [--frames N | --exit-at-frame N]\n"
                          "  [--tap x,y@frame]... [--key vk@frame]... [--hover x,y@frame]...\n"
                          "  [--flick x1,y1,x2,y2@frame]... [--calllua fn@frame]...\n"
+                         "  [--savetag file.dat@frame]...\n"
                          "  [--load-slot file.dat@frame]... [--movie path@frame]...\n"
                          "  [--dump-layers reason@frame]...\n"
                          "  [--snapshot out.png@frame]... [--ui-dump out.tsv@frame]...\n"
@@ -1536,6 +1552,7 @@ int main(int argc, char **argv) {
                 option != "--key" && option != "--load-slot" && option != "--movie" &&
                 option != "--dump-layers" && option != "--ui-dump" &&
                 option != "--flick" && option != "--hover" && option != "--calllua" &&
+                option != "--savetag" &&
                 option != "--snapshot" &&
                 option != "--snap-window" &&
                 option != "--frames" &&
@@ -1610,6 +1627,12 @@ int main(int argc, char **argv) {
                 if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
                     return bad("invalid --snap-window: " + value);
                 g_window_snapshots.push_back({value.substr(0, at), frame});
+            } else if (option == "--savetag") {
+                const auto at = value.rfind('@');
+                long long frame = 0;
+                if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
+                    return bad("invalid --savetag: " + value);
+                g_scripted_saves.push_back({frame, value.substr(0, at)});
             } else if (option == "--calllua") {
                 const auto at = value.rfind('@');
                 long long frame = 0;
