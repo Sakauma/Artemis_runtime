@@ -966,6 +966,10 @@ public:
     // layers, leaves the hide mode and fires setonhideout. Returns false when
     // nothing was hidden.
     bool NotifyHideToggle();
+    // Dev/diagnostic: dump every enabled, visible click registration with its
+    // effective stage rect and the layer the center actually hits. One TSV line
+    // per registration, used by tools/ui_click_sweep.py.
+    bool DumpUiClickables(const std::string &path) const;
     // [backloglayer] engine model view for hosts/tests: page count, the
     // displayed-page window and the scroll limit the engine viewer would own.
     size_t BacklogPageCount() const { return backlog_pages_.size(); }

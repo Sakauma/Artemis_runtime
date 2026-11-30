@@ -6,6 +6,18 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Tooling / diagnostics
+
+- The macOS host gained `--ui-dump out.tsv@frame` (enabled/visible click registrations
+  with effective rects), `--hover x,y@frame` (rollover-only UI) and
+  `--flick x1,y1,x2,y2@frame` (flick gestures). `LuaEngine::DumpUiClickables`
+  backs the dump.
+- `tools/ui_click_sweep.py` enumerates every clickable layer per screen, clicks each
+  one in an isolated process (copied save dir) and classifies OK / FILTERED (framework
+  disables it) / DEAD (hit but no action) / ERROR. First sweep of title/load/save/
+  scenario/config/extra/backlog/gameconfig/gallery/confirm: 163 OK, 58 FILTERED
+  (disabled/locked), 22 SKIPPED (quit/delete), 0 dead, 0 errors.
+
 ### Script runtime
 
 - `lyevent` re-registrations now **merge** into the stored event record instead

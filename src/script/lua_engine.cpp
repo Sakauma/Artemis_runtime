@@ -1612,6 +1612,45 @@ bool LuaEngine::FindLayerEvent(const std::string &id, const std::string &type,
     return true;
 }
 
+bool LuaEngine::DumpUiClickables(const std::string &path) const {
+    std::ofstream out(path);
+    if (!out) return false;
+    out << "id\tx\ty\tw\th\tcx\tcy\tkey\tname\tfunction\tclick\tover\tout\thit\n";
+    if (!compositor_) return true;
+    for (const auto &by_id : lyevents_) {
+        for (const auto &by_type : by_id.second) {
+            if (by_type.first != "click") continue;
+            const LyeventEntry &entry = by_type.second;
+            if (!entry.has_handler || !entry.enabled) continue;
+            // Effective state includes the newest mode tag on the owner's
+            // ancestor chain (button groups disable/enable whole ranges):
+            // skip rows FindLayerEvent would not dispatch either.
+            if (!FindLayerEvent(by_id.first, "click", nullptr)) continue;
+            const Layer *layer = nullptr;
+            for (const auto &l : compositor_->Layers())
+                if (l.id == by_id.first) { layer = &l; break; }
+            if (!layer) continue;
+            float x = 0, y = 0, w = 0, h = 0, a = 0;
+            bool visible = false;
+            compositor_->EffectiveRect(*layer, &x, &y, &w, &h, &a, &visible);
+            if (!visible || w <= 0 || h <= 0) continue;
+            const float cx = x + w * 0.5f, cy = y + h * 0.5f;
+            const auto hits = compositor_->HitLayers(cx, cy);
+            const std::string hit = hits.empty() ? std::string() : hits.front();
+            auto attr = [&](const char *name) {
+                for (const auto &kv : entry.attrs)
+                    if (kv.first == name) return kv.second;
+                return std::string();
+            };
+            out << by_id.first << '\t' << x << '\t' << y << '\t' << w << '\t' << h
+                << '\t' << cx << '\t' << cy << '\t' << attr("key") << '\t'
+                << attr("name") << '\t' << attr("function") << '\t' << attr("click")
+                << '\t' << attr("over") << '\t' << attr("out") << '\t' << hit << '\n';
+        }
+    }
+    return static_cast<bool>(out);
+}
+
 void LuaEngine::ClickAt(float x, float y) {
     pending_click_=true;click_x_=x;click_y_=y;
 }
@@ -1772,6 +1811,10 @@ void LuaEngine::DispatchClick(float x, float y, bool allow_fallback) {
         }
     }
     const int filter_code = FilterEvent(event_tag, attrs);
+    const bool audit = std::getenv("ARTC_CLICK_AUDIT") != nullptr;
+    if (audit)
+        Log(kLogInfo, "click-audit: id='" + id + "' filter=" + std::to_string(filter_code) +
+                          " key='" + [&] { for (auto &kv : attrs) if (kv.first == "key") return kv.second; return std::string(); }() + "'");
     if (filter_code == 1) return;   // consumed: no handler, no fallback
     if (filter_code == 2) {
         // "Pretend the dispatch failed": skip the layer handler and run the

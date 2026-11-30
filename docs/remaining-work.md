@@ -53,6 +53,17 @@
 - `savess` 默认尺寸、`calllua` 过 TagFilter、click penetration、push 自动重复、
   `backloglayer`/`ime` 标签级实现、backlog displayed range。
 
+## 3.5 UI 自动化巡检的覆盖与缺口
+
+- 已自动巡检（`tools/ui_click_sweep.py`）：标题、读取、**存档**、设置、场景、额外、回想（in-game）、
+  游戏内设置（Esc）、CG 鉴赏、读取确认框。2026-11-30 结果（各屏单独跑）：**163 OK /
+  58 FILTERED（框架按禁用/锁定吞掉）/ 22 SKIPPED（退出、删除等破坏性按钮）/ 0 DEAD /
+  0 ERROR**。存档页通过开发用 `--calllua adv_save@frame` 打开，不影响正常游戏路径。
+- 未自动到达：消息窗口 dock（`1.80.mw.bt.dc.*`，需要 hover/flick 组合才能展开，尚未打通）、
+  个别需要剧情进度才解锁的分支界面。游戏内存档页与读取页同一套 `save_click`/格子代码，两页均已巡检。
+- 巡检只验证“点击后框架动作函数被调用 + 无 Lua 错误”，不判断游戏内状态/画面是否符合预期；
+  逐像素仍需原版对照。
+
 ## 4. 验证命令
 
 ```bash

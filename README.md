@@ -239,6 +239,25 @@ com.ies_net.artemis.debug.DebugBridge.nativeInstall(
 | `ARTC_LAYER_TRACE=1` | 打印 `lyc`/`lyprop`/字体/文本排版事件的详细轨迹 |
 | `ARTC_FRAME_TRACE=1` | 打印慢帧（≥40ms）、慢解码与解码批次耗时 |
 
+### UI 点击巡检（`tools/ui_click_sweep.py`）
+
+`--ui-dump out.tsv@frame` 让宿主导出该帧所有“有效、可见、带 click 处理器”的图层
+（id、有效矩形、key、handler、中心点命中的图层）；脚本据此逐屏枚举按钮，并在**独立进程**
+里逐个点击（`--tap`），用 `click-audit` 日志区分：真正触发了 `btn_click` 后的动作、
+框架过滤器主动吞掉（禁用/锁定按钮）、以及“命中但没有动作”的死按钮。
+
+```bash
+# 先构建宿主
+python3 tools/ui_click_sweep.py --game <游戏数据目录> --workers 6
+# 报告: /tmp/ui-sweep/report.md / report.tsv；失败日志: fail-*.log
+```
+
+覆盖标题、读取、存档、设置、场景、额外、回想、游戏内设置、CG 鉴赏、读取确认框。
+消息窗口 dock 暂未自动到达（见 `docs/remaining-work.md`）。
+
+辅助调试选项：`--hover x,y@frame`（只移动指针，打开 rollover 菜单）、
+`--flick x1,y1,x2,y2@frame`（模拟滑动）、`--key vk@frame`（按键）。
+
 字号标定可以用现成脚本：`tools/text-calibration.sh <data-dir> <save.dat> [frame] [scale...]`
 会按多个 `ARTC_TEXT_SCALE` 渲染同一帧、打印各自实际 em 像素，并在有 Pillow 时生成
 contact sheet，便于和原版逐句比对。

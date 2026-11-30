@@ -1413,6 +1413,37 @@ int main() {
               "re-enabling keeps the key and fires again");
     }
 
+    // ---- DumpUiClickables: TSV geometry + key for the audit driver ------
+    {
+        artc::Compositor dc;
+        dc.Init(1280, 720);
+        artc::LuaEngine de;
+        Check(de.Init(&packs, ini, "windows", 1280, 720, &dc), "lua init for ui dump");
+        Check(de.DoString("e:tag{'lyc', id='dump.bt', width='64', height='32',"
+                          " color='00ff00'}", "ui-dump-layer"), "create the dump layer");
+        Check(de.DispatchTag("lyevent", {{"id", "dump.bt"}, {"type", "click"},
+                                         {"handler", "calllua"},
+                                         {"function", "btn_clickex"},
+                                         {"click", "btn_click"},
+                                         {"key", "bt_dump"},
+                                         {"name", "dump"},
+                                         {"mode", "init"}}, false),
+              "register the dump click");
+        const auto path = std::filesystem::temp_directory_path() /
+                          ("artc-ui-dump-" + std::to_string(
+                              std::chrono::steady_clock::now().time_since_epoch().count()) + ".tsv");
+        Check(de.DumpUiClickables(path.string()), "dump clickables");
+        std::ifstream in(path);
+        std::string body((std::istreambuf_iterator<char>(in)),
+                         std::istreambuf_iterator<char>());
+        in.close();
+        std::filesystem::remove(path);
+        Check(body.find("dump.bt\t") != std::string::npos &&
+              body.find("bt_dump") != std::string::npos &&
+              body.find("dump\t") != std::string::npos,
+              "the dump carries id/key/name for the clickable layer");
+    }
+
     // ---- setonclick and lyevent write the same ILayer event slot ---------
     // 0x1400df54a → ILayer::SetEvent 0x1400a4a50, the same slots [lyevent]
     // uses; the newest registration wins and the Lua filter receives the

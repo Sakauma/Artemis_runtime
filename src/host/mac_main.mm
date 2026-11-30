@@ -101,6 +101,25 @@ struct ScriptedKey {
     long long frame = 0;
 };
 std::vector<ScriptedKey> g_scripted_keys;
+// Dev-only Lua call: `--calllua fn@frame` invokes a global Lua function with no
+// arguments (framework entry points such as adv_save/mwdock_show) so UI screens
+// that need a hover/flick gesture can be reached by the audit driver.
+std::vector<std::pair<long long, std::string>> g_scripted_calls;
+// Dev-only hover: `--hover x,y@frame` moves the pointer without pressing, so
+// rollover-only UI (the message-window menu dock) can be opened in a script.
+struct ScriptedHover {
+    float x = 0, y = 0;
+    long long frame = 0;
+};
+std::vector<ScriptedHover> g_scripted_hovers;
+// Dev-only scripted flick: `--flick x1,y1,x2,y2@frame` presses at the first
+// point, moves to the second and releases two frames later — the framework's
+// left/up flick gestures (adv_lflick/adv_upflick) need a drag, not a click.
+struct ScriptedFlick {
+    float x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+    long long frame = 0;
+};
+std::vector<ScriptedFlick> g_scripted_flicks;
 // Dev-only scripted slot load: `--load-slot file.dat@frame` dispatches the
 // game's own [load] tag at that frame, so checkpoint restore can be replayed
 // without walking the save UI.
@@ -121,6 +140,10 @@ std::vector<ScriptedMovie> g_scripted_movies;
 // (geometry/visibility/source) so a rendering defect can be diagnosed without
 // a debugger.
 std::vector<std::pair<long long, std::string>> g_layer_dumps;
+// Dev-only UI audit: `--ui-dump out.tsv@frame` writes every enabled visible
+// click registration (rect + would-be hit layer) at that frame. The Python
+// sweep driver uses it to enumerate buttons without hard-coding ids.
+std::vector<std::pair<long long, std::string>> g_ui_dumps;
 std::pair<int, int> g_window_size{0, 0};  // --window WxH
 long long g_frame_index = 0;
 // Dev-only deterministic clock (ARTC_FIXED_CLOCK=1): game time follows the tick
@@ -692,12 +715,70 @@ struct Engine {
                     ++it;
                 }
             }
+            // Dev-only Lua calls (--calllua fn@frame).
+            for (auto it = g_scripted_calls.begin(); it != g_scripted_calls.end();) {
+                if (it->first == g_frame_index) {
+                    Log(kLogInfo, "mac host: calllua " + it->second + " @" +
+                                      std::to_string(g_frame_index));
+                    ctx->lua().CallEvent(it->second, {}, false);
+                    it = g_scripted_calls.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            // Dev-only scripted hovers (--hover x,y@frame).
+            for (auto it = g_scripted_hovers.begin(); it != g_scripted_hovers.end();) {
+                if (it->frame == g_frame_index) {
+                    Log(kLogInfo, "mac host: scripted hover " + std::to_string(int(it->x)) +
+                                      "," + std::to_string(int(it->y)) + " @" +
+                                      std::to_string(g_frame_index));
+                    ctx->lua().SetMousePoint(it->x, it->y);
+                    it = g_scripted_hovers.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            // Dev-only scripted flicks (--flick x1,y1,x2,y2@frame).
+            for (auto it = g_scripted_flicks.begin(); it != g_scripted_flicks.end();) {
+                if (it->frame == g_frame_index) {
+                    Log(kLogInfo, "mac host: scripted flick " + std::to_string(int(it->x1)) + "," +
+                                      std::to_string(int(it->y1)) + " -> " +
+                                      std::to_string(int(it->x2)) + "," +
+                                      std::to_string(int(it->y2)) + " @" +
+                                      std::to_string(g_frame_index));
+                    ctx->lua().SetMousePoint(it->x1, it->y1);
+                    ctx->lua().PushKeyDown(kKeyTap);
+                    ctx->lua().BeginDrag(it->x1, it->y1);
+                    ctx->lua().SetMousePoint(it->x2, it->y2);
+                    ctx->lua().DragMove(it->x2, it->y2);
+                    ctx->lua().PushKeyUp(kKeyTap);
+                    ctx->lua().EndDrag();
+                    ctx->lua().SetTouchCount(0);
+                    it = g_scripted_flicks.erase(it);
+                } else {
+                    ++it;
+                }
+            }
             // Dev-only layer dumps (--dump-layers reason@frame).
             for (auto it = g_layer_dumps.begin(); it != g_layer_dumps.end();) {
                 if (it->first == g_frame_index) {
                     if (ctx && ctx->Started())
                         ctx->compositor().DumpLayers(it->second.c_str());
                     it = g_layer_dumps.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            // Dev-only UI clickable dump (--ui-dump out.tsv@frame).
+            for (auto it = g_ui_dumps.begin(); it != g_ui_dumps.end();) {
+                if (it->first == g_frame_index) {
+                    if (ctx && ctx->Started()) {
+                        const bool ok = ctx->lua().DumpUiClickables(it->second);
+                        Log(ok ? kLogInfo : kLogError,
+                            std::string("mac host: ui-dump ") + (ok ? "-> " : "failed: ") +
+                                it->second);
+                    }
+                    it = g_ui_dumps.erase(it);
                 } else {
                     ++it;
                 }
@@ -1420,10 +1501,11 @@ int main(int argc, char **argv) {
             std::fprintf(stderr,
                          "usage: artemis-mac <game-dir|pack.pfs> [--os windows|android]\n"
                          "  [--save-dir path] [--window WxH] [--frames N | --exit-at-frame N]\n"
-                         "  [--tap x,y@frame]... [--key vk@frame]...\n"
+                         "  [--tap x,y@frame]... [--key vk@frame]... [--hover x,y@frame]...\n"
+                         "  [--flick x1,y1,x2,y2@frame]... [--calllua fn@frame]...\n"
                          "  [--load-slot file.dat@frame]... [--movie path@frame]...\n"
                          "  [--dump-layers reason@frame]...\n"
-                         "  [--snapshot out.png@frame]...\n"
+                         "  [--snapshot out.png@frame]... [--ui-dump out.tsv@frame]...\n"
                          "Frames are positive, 1-based; exit follows snapshots at frame N.\n"
                          "Bounded runs fail if they exit before N or leave requested snapshots unfinished.\n"
                          "Tap coordinates must be finite and within signed int range.\n"
@@ -1452,7 +1534,8 @@ int main(int argc, char **argv) {
             if (option != "--os" && option != "--save-dir" && option != "--window" &&
                 option != "--tap" &&
                 option != "--key" && option != "--load-slot" && option != "--movie" &&
-                option != "--dump-layers" &&
+                option != "--dump-layers" && option != "--ui-dump" &&
+                option != "--flick" && option != "--hover" && option != "--calllua" &&
                 option != "--snapshot" &&
                 option != "--snap-window" &&
                 option != "--frames" &&
@@ -1527,6 +1610,32 @@ int main(int argc, char **argv) {
                 if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
                     return bad("invalid --snap-window: " + value);
                 g_window_snapshots.push_back({value.substr(0, at), frame});
+            } else if (option == "--calllua") {
+                const auto at = value.rfind('@');
+                long long frame = 0;
+                if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
+                    return bad("invalid --calllua: " + value);
+                g_scripted_calls.push_back({frame, value.substr(0, at)});
+            } else if (option == "--hover") {
+                ScriptedHover hover;
+                char tail = 0;
+                if (std::sscanf(value.c_str(), "%f,%f@%lld%c", &hover.x, &hover.y,
+                                &hover.frame, &tail) != 3)
+                    return bad("invalid --hover: " + value);
+                g_scripted_hovers.push_back(hover);
+            } else if (option == "--flick") {
+                ScriptedFlick flick;
+                char tail = 0;
+                if (std::sscanf(value.c_str(), "%f,%f,%f,%f@%lld%c", &flick.x1, &flick.y1,
+                                &flick.x2, &flick.y2, &flick.frame, &tail) != 5)
+                    return bad("invalid --flick: " + value);
+                g_scripted_flicks.push_back(flick);
+            } else if (option == "--ui-dump") {
+                const auto at = value.rfind('@');
+                long long frame = 0;
+                if (at == std::string::npos || at == 0 || !ParseFrame(value.substr(at + 1), frame))
+                    return bad("invalid --ui-dump: " + value);
+                g_ui_dumps.push_back({frame, value.substr(0, at)});
             } else if (option == "--snapshot") {
                 long long frame = 0;
                 const auto at = value.rfind('@');
