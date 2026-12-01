@@ -3960,6 +3960,19 @@ bool Compositor::CaptureScene(std::vector<SavedCommand>& output, std::string& er
             next.push_back({"lyc", {{"id", layer.id}, {"file", layer.source_file}}});
         }
 
+        if (!layer.text.empty() && !font_path_.empty()) {
+            // Text layers carry rasterized glyphs, not a file: store the font
+            // style plus the exact string so RestoreScene can rebuild them.
+            SavedCommand font{"font", layer.text_style};
+            font.attrs["id"] = layer.id;
+            font.attrs["face"] = font_path_;
+            font.attrs["size"] = CheckpointFloat(layer.text_size);
+            font.attrs["color"] = std::to_string(layer.text_color);
+            next.push_back(std::move(font));
+            next.push_back({"print", {{"id", layer.id},
+                                      {"data", layer.text},
+                                      {"width", CheckpointFloat(layer.text_wrap_width)}}});
+        }
         SavedCommand props{"lyprop", layer.effect.parameters};
         auto& attrs = props.attrs;
         attrs["id"] = layer.id;

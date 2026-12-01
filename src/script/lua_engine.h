@@ -679,6 +679,11 @@ private:
     // Generic setonX/delonX registry for handler kinds without dedicated state
     // (backlog/commandskip/controlskip/dirchg/hide/windowbutton ...).
     std::map<std::string, std::vector<std::pair<std::string, std::string>>> named_events_;
+    // Message text restored from the checkpoint. The load UI/onLoad clears
+    // it after RestoreScene, so replay font+print for a few frames while the
+    // layer is still empty.
+    std::vector<SavedCommand> text_replay_;
+    int text_replay_frames_ = 0;
     bool hidden_ = false;   // [hide] state (fires onhidein/onhideout)
     // Original state 5: the hide mode waits for input command 4 (0x1400b58b0)
     // and only then restores the mode and fires setonhideout (0x1400c6391).

@@ -760,6 +760,30 @@ void LuaEngine::EndFrame() {
 }
 
 bool LuaEngine::RunEnterFrame() {
+    if (text_replay_frames_ > 0 && compositor_) {
+        --text_replay_frames_;
+        std::map<std::string, const SavedCommand*> fonts;
+        for (const auto& command : text_replay_)
+            if (command.name == "font") fonts[command.attrs.at("id")] = &command;
+        for (const auto& command : text_replay_) {
+            if (command.name != "print") continue;
+            const std::string& id = command.attrs.at("id");
+            if (compositor_->GetLayerInfo(id).width > 0) continue;
+            const auto font = fonts.find(id);
+            if (font == fonts.end()) continue;
+            const auto& f = font->second->attrs;
+            const auto data = command.attrs.find("data");
+            const auto width = command.attrs.find("width");
+            if (data == command.attrs.end() || width == command.attrs.end()) continue;
+            std::map<std::string, std::string> style(f.begin(), f.end());
+            const float size = std::stof(f.count("size") ? f.at("size") : "32");
+            const uint32_t color = static_cast<uint32_t>(std::stoul(f.count("color") ? f.at("color") : "4294967295"));
+            const float wrap = std::stof(width->second);
+            if (!compositor_->SetText(id, data->second, size, color, wrap, style))
+                Log(kLogWarn, "load: text replay failed for " + id);
+        }
+    }
+
     ++frame_number_;
     advanced_this_frame_ = false;
     // Tween completion actions (HENPRI.exe 0x1400dd02c–0x1400dd14a): the
@@ -2869,6 +2893,15 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
         }
         advance(LoadPhase::RebuildDerived);
         if(!CallEvent(handler->second,{{"file",file}},false)) return false;
+        text_replay_.clear();
+        for (const auto& command : checkpoint.scene) {
+            const auto id = command.attrs.find("id");
+            if (id == command.attrs.end()) continue;
+            if (id->second.find("1.80.mw") != 0) continue;
+            if (command.name == "font" || command.name == "print")
+                text_replay_.push_back(command);
+        }
+        text_replay_frames_ = text_replay_.empty() ? 0 : 120;
         Log(kLogInfo,"load: v2 checkpoint restored via onLoad: "+file+
             " layers="+std::to_string(checkpoint.scene.size()));
         return true;

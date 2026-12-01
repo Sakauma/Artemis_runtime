@@ -33,6 +33,11 @@ All notable changes to this project are recorded here. The format follows
 - Host dev options gained `--hover`, `--calllua` and `--flick` earlier; the audit
   uses `--calllua mwarea_open` for the message-window dock and `adv_save` for the
   in-game save page.
+- Checkpoint text layers: `CaptureScene` now emits `font`+`print` for text
+  layers and `RestoreScene` rebuilds them; because the load UI clears message
+  text after `onLoad`, the engine replays the saved font/text once while the
+  layer is still empty. Verified against save0007 (806x118/31 glyphs and
+  606x56/2 glyphs, matching the native load).
 - Drag dispatch: when the pressed point is a decorative child, `BeginDrag` now
   falls back to the topmost layer at that point owning dragin/drag (transparent
   full-screen drag surfaces). If the framework's event filter consumes dragin,
