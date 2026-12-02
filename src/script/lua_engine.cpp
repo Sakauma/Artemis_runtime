@@ -2779,13 +2779,164 @@ bool LuaEngine::SaveSnapshot(const std::string& file) {
         command.attrs["mode"]=entry.enabled?"enable":"disable";
         checkpoint.scene.push_back(std::move(command));
     }
+    // Default format: native BOWS + an ARCV v2 sidecar field
+    // (kNativeSidecarField). The native fields make the slot a real BOWS
+    // container (native loader can rebuild layers/text/variables and, when it
+    // knows the pack scripts, the VM caret); the self-identifying ARCV payload
+    // carries the state BOWS cannot express (transient wait, macro scopes,
+    // backlog pages, audio replay list, lyevent registrations, text journal).
+    // Our loader prefers the sidecar and falls back to the native fields.
+    std::vector<uint8_t> sidecar;
+    if(!EncodeCheckpointV2(checkpoint,sidecar,error)) {
+        Log(kLogError,"save: checkpoint encode failed "+file+": "+error);return false;
+    }
+    NativeSave native;
+    native.variables = vars_;
+    for(const auto& command : checkpoint.scene) {
+        const auto id = command.attrs.find("id");
+        if(id == command.attrs.end() || id->second.empty()) continue;
+        if(command.name == "font" || command.name == "print")
+            native.text[id->second].push_back(command);
+        else
+            native.layer_sets[id->second].push_back(command);
+    }
+    if(script_runner_) {
+        std::string vm_error;
+        if(!script_runner_->CaptureNativeVm(&native.vm,vm_error))
+            Log(kLogWarn,"save: native VM fields unavailable: "+vm_error);
+    }
+    native.has_sidecar = true;
+    native.sidecar = std::move(sidecar);
     std::vector<uint8_t> bytes;
-    if(!EncodeCheckpointV2(checkpoint,bytes,error) || !WriteSaveFile(path,bytes)) {
-        Log(kLogError,"save: checkpoint write failed "+file+": "+error);return false;
+    if(!EncodeNativeSave(native,bytes,error) || !WriteSaveFile(path,bytes)) {
+        Log(kLogError,"save: native save write failed "+file+": "+error);return false;
     }
     const bool system=SaveSystemData();
     Log(system?kLogInfo:kLogError,"save: checkpoint "+file+(system?" committed":" saved; system bank failed"));
     return system;
+}
+
+bool LuaEngine::RestoreCheckpointV2(const CheckpointV2& checkpoint,
+                                    const std::string& file,
+                                    const std::string& onload_fn) {
+    std::string error;
+    if(!ValidateBankGraphs(L_,checkpoint.variables,error)) {Log(kLogError,"load: "+error);return false;}
+    if(script_runner_ && !script_runner_->ValidateFlow(checkpoint.flow,error)) {
+        Log(kLogError,"load: invalid runner flow: "+error);return false;
+    }
+    if(compositor_ && !compositor_->ValidateScene(checkpoint.scene,error)) {
+        Log(kLogError,"load: invalid scene: "+error);return false;
+    }
+    for(const auto& command:checkpoint.audio) {
+        const bool play=command.name=="splay"||command.name=="seplay";
+        const bool pan=command.name=="span"||command.name=="sepan";
+        const bool event=command.name=="setonsoundfinish"||command.name=="delonsoundfinish";
+        if(!play && !pan && !event) {
+            Log(kLogError,"load: invalid audio command "+command.name);return false;
+        }
+        if(play) {
+            const auto file=command.attrs.find("file");
+            if(file==command.attrs.end() || file->second.empty()) {
+                Log(kLogError,"load: audio command without file");return false;
+            }
+        }
+    }
+    for(const auto& command:checkpoint.scene) if(command.name=="lyevent") {
+        const auto id=command.attrs.find("id"),type=command.attrs.find("type");
+        if(id==command.attrs.end() || id->second.empty() || type==command.attrs.end() || type->second.empty()) {
+            Log(kLogError,"load: invalid layer event");return false;
+        }
+    }
+
+    LoadPhase phase=LoadPhase::None;
+    auto advance=[&](LoadPhase next){ if(!ValidLoadTransition(phase,next)) Log(kLogWarn,std::string("load: phase order violated -> ")+LoadPhaseName(next)); phase=next; };
+    advance(LoadPhase::ResetEphemeral);
+    for(auto it=vars_.begin();it!=vars_.end();) {
+        const auto prefix=it->first.substr(0,2);
+        if(prefix!="g." && prefix!="s.")it=vars_.erase(it);else ++it;
+    }
+    for(auto& v:checkpoint.variables) {
+        const auto prefix=v.first.substr(0,2);
+        if(prefix!="g." && prefix!="s." && prefix!="t.")vars_[v.first]=std::move(v.second);
+    }
+    advance(LoadPhase::RestoreData);
+    tag_queue_.clear();SuspendWait();SetAutoMode(false);
+    save_image_={};
+    videos_.clear();emotes_.clear();if(audio_)audio_->StopAll();if(sounds_)sounds_->Reset();
+    onsoundfinish_.clear();sliders_.clear();slider_drag_.clear();
+    pending_click_=false;drag_id_.clear();lyevents_.clear();
+    // [backloglayer]: restore the four config values and the page model;
+    // the viewer starts closed (a load replaces the model, 0x1401415e2).
+    backlog_layer_id_ = checkpoint.backlog.layer_id;
+    backlog_write_ = checkpoint.backlog.write;
+    backlog_include_font_ = checkpoint.backlog.include_font;
+    backlog_allow_ = checkpoint.backlog.allow;
+    backlog_pages_.clear();
+    for (const auto &saved : checkpoint.backlog.pages) {
+        BacklogPage page;
+        for (int i = 0; i < 4; ++i) page.rect[i] = saved.rect[i];
+        page.annotation = saved.annotation;
+        page.text = saved.text;
+        page.offset = saved.offset;
+        page.font = saved.font;
+        backlog_pages_.push_back(std::move(page));
+    }
+    backlog_bound_ = false;
+    backlog_displayed_min_ = -1;
+    backlog_displayed_max_ = -1;
+    backlog_scroll_ = 0;
+    if(script_runner_)script_runner_->DiscardFlow();
+    ClearVarScopes();
+    var_scopes_=checkpoint.scopes;
+    advance(LoadPhase::SnapshotScene);
+    if(compositor_ && !compositor_->RestoreScene(checkpoint.scene,error)) {
+        Log(kLogError,"load: scene restore failed: "+error);return false;
+    }
+    // Restore the audible state the save recorded (BGM/SE/sound-finish
+    // events). The framework deliberately does not stop sound on load and
+    // never re-issues these tags, so the engine owns this.
+    for(const auto& command:checkpoint.audio)
+        DispatchTag(command.name,{command.attrs.begin(),command.attrs.end()},false);
+    // Decoded video layers are pixels, not files: restart them through the
+    // normal video tag so animated overlays survive a load.
+    for(const auto& command:checkpoint.scene) if(command.name=="video") {
+        DispatchTag("video",{command.attrs.begin(),command.attrs.end()});
+    }
+    // Restore the VM cursor/call stack, but not the engine's transient
+    // Lua waits. The original VM snapshot stores the script cursor and the
+    // return stack (BOWS root fields 3/4: CCaret file/line/state + Command);
+    // its wait state is re-established by the framework's onLoad restorer
+    // (`restore()` in system/adv/fileio.lua re-issues the click wait after
+    // jumping back into the saved message block). Re-applying the saved
+    // click wait here made the onLoad `jump main_blj` land on the restored
+    // cursor and stall, so the message block never re-ran and the
+    // message-window E-mote face stayed deleted (HANDOFF-9: save0001/4/7
+    // lost `1.80.mw.bb.2*`). Precise restore means cursor/stack only.
+    if(script_runner_) {
+        CheckpointFlow flow = checkpoint.flow;
+        flow.wait = {};
+        for (auto& frame : flow.frames) frame.wait = {};
+        if (!script_runner_->RestoreFlow(flow,error)) {
+            Log(kLogError,"load: runner restore failed: "+error);return false;
+        }
+    }
+    for(const auto& command:checkpoint.scene) if(command.name=="lyevent") {
+        StoreLyevent(command.attrs.at("id"),{command.attrs.begin(),command.attrs.end()});
+    }
+    advance(LoadPhase::RebuildDerived);
+    if(!CallEvent(onload_fn,{{"file",file}},false)) return false;
+    text_replay_.clear();
+    for (const auto& command : checkpoint.scene) {
+        const auto id = command.attrs.find("id");
+        if (id == command.attrs.end()) continue;
+        if (id->second.find("1.80.mw") != 0) continue;
+        if (command.name == "font" || command.name == "print")
+            text_replay_.push_back(command);
+    }
+    text_replay_frames_ = text_replay_.empty() ? 0 : 120;
+    Log(kLogInfo,"load: v2 checkpoint restored via onLoad: "+file+
+        " layers="+std::to_string(checkpoint.scene.size()));
+    return true;
 }
 
 bool LuaEngine::LoadSnapshot(const std::string& file) {
@@ -2806,129 +2957,23 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
         if(!DecodeCheckpointV2(bytes,checkpoint,error)) {
             Log(kLogError,"load: invalid checkpoint "+file+": "+error);return false;
         }
-        if(!ValidateBankGraphs(L_,checkpoint.variables,error)) {Log(kLogError,"load: "+error);return false;}
-        if(script_runner_ && !script_runner_->ValidateFlow(checkpoint.flow,error)) {
-            Log(kLogError,"load: invalid runner flow: "+error);return false;
-        }
-        if(compositor_ && !compositor_->ValidateScene(checkpoint.scene,error)) {
-            Log(kLogError,"load: invalid scene: "+error);return false;
-        }
-        for(const auto& command:checkpoint.audio) {
-            const bool play=command.name=="splay"||command.name=="seplay";
-            const bool pan=command.name=="span"||command.name=="sepan";
-            const bool event=command.name=="setonsoundfinish"||command.name=="delonsoundfinish";
-            if(!play && !pan && !event) {
-                Log(kLogError,"load: invalid audio command "+command.name);return false;
-            }
-            if(play) {
-                const auto file=command.attrs.find("file");
-                if(file==command.attrs.end() || file->second.empty()) {
-                    Log(kLogError,"load: audio command without file");return false;
-                }
-            }
-        }
-        for(const auto& command:checkpoint.scene) if(command.name=="lyevent") {
-            const auto id=command.attrs.find("id"),type=command.attrs.find("type");
-            if(id==command.attrs.end() || id->second.empty() || type==command.attrs.end() || type->second.empty()) {
-                Log(kLogError,"load: invalid layer event");return false;
-            }
-        }
-
-        LoadPhase phase=LoadPhase::None;
-        auto advance=[&](LoadPhase next){ if(!ValidLoadTransition(phase,next)) Log(kLogWarn,std::string("load: phase order violated -> ")+LoadPhaseName(next)); phase=next; };
-        advance(LoadPhase::ResetEphemeral);
-        for(auto it=vars_.begin();it!=vars_.end();) {
-            const auto prefix=it->first.substr(0,2);
-            if(prefix!="g." && prefix!="s.")it=vars_.erase(it);else ++it;
-        }
-        for(auto& v:checkpoint.variables) {
-            const auto prefix=v.first.substr(0,2);
-            if(prefix!="g." && prefix!="s." && prefix!="t.")vars_[v.first]=std::move(v.second);
-        }
-        advance(LoadPhase::RestoreData);
-        tag_queue_.clear();SuspendWait();SetAutoMode(false);
-        save_image_={};
-        videos_.clear();emotes_.clear();if(audio_)audio_->StopAll();if(sounds_)sounds_->Reset();
-        onsoundfinish_.clear();sliders_.clear();slider_drag_.clear();
-        pending_click_=false;drag_id_.clear();lyevents_.clear();
-        // [backloglayer]: restore the four config values and the page model;
-        // the viewer starts closed (a load replaces the model, 0x1401415e2).
-        backlog_layer_id_ = checkpoint.backlog.layer_id;
-        backlog_write_ = checkpoint.backlog.write;
-        backlog_include_font_ = checkpoint.backlog.include_font;
-        backlog_allow_ = checkpoint.backlog.allow;
-        backlog_pages_.clear();
-        for (const auto &saved : checkpoint.backlog.pages) {
-            BacklogPage page;
-            for (int i = 0; i < 4; ++i) page.rect[i] = saved.rect[i];
-            page.annotation = saved.annotation;
-            page.text = saved.text;
-            page.offset = saved.offset;
-            page.font = saved.font;
-            backlog_pages_.push_back(std::move(page));
-        }
-        backlog_bound_ = false;
-        backlog_displayed_min_ = -1;
-        backlog_displayed_max_ = -1;
-        backlog_scroll_ = 0;
-        if(script_runner_)script_runner_->DiscardFlow();
-        ClearVarScopes();
-        var_scopes_=checkpoint.scopes;
-        advance(LoadPhase::SnapshotScene);
-        if(compositor_ && !compositor_->RestoreScene(checkpoint.scene,error)) {
-            Log(kLogError,"load: scene restore failed: "+error);return false;
-        }
-        // Restore the audible state the save recorded (BGM/SE/sound-finish
-        // events). The framework deliberately does not stop sound on load and
-        // never re-issues these tags, so the engine owns this.
-        for(const auto& command:checkpoint.audio)
-            DispatchTag(command.name,{command.attrs.begin(),command.attrs.end()},false);
-        // Decoded video layers are pixels, not files: restart them through the
-        // normal video tag so animated overlays survive a load.
-        for(const auto& command:checkpoint.scene) if(command.name=="video") {
-            DispatchTag("video",{command.attrs.begin(),command.attrs.end()});
-        }
-        // Restore the VM cursor/call stack, but not the engine's transient
-        // Lua waits. The original VM snapshot stores the script cursor and the
-        // return stack (BOWS root fields 3/4: CCaret file/line/state + Command);
-        // its wait state is re-established by the framework's onLoad restorer
-        // (`restore()` in system/adv/fileio.lua re-issues the click wait after
-        // jumping back into the saved message block). Re-applying the saved
-        // click wait here made the onLoad `jump main_blj` land on the restored
-        // cursor and stall, so the message block never re-ran and the
-        // message-window E-mote face stayed deleted (HANDOFF-9: save0001/4/7
-        // lost `1.80.mw.bb.2*`). Precise restore means cursor/stack only.
-        if(script_runner_) {
-            CheckpointFlow flow = checkpoint.flow;
-            flow.wait = {};
-            for (auto& frame : flow.frames) frame.wait = {};
-            if (!script_runner_->RestoreFlow(flow,error)) {
-                Log(kLogError,"load: runner restore failed: "+error);return false;
-            }
-        }
-        for(const auto& command:checkpoint.scene) if(command.name=="lyevent") {
-            StoreLyevent(command.attrs.at("id"),{command.attrs.begin(),command.attrs.end()});
-        }
-        advance(LoadPhase::RebuildDerived);
-        if(!CallEvent(handler->second,{{"file",file}},false)) return false;
-        text_replay_.clear();
-        for (const auto& command : checkpoint.scene) {
-            const auto id = command.attrs.find("id");
-            if (id == command.attrs.end()) continue;
-            if (id->second.find("1.80.mw") != 0) continue;
-            if (command.name == "font" || command.name == "print")
-                text_replay_.push_back(command);
-        }
-        text_replay_frames_ = text_replay_.empty() ? 0 : 120;
-        Log(kLogInfo,"load: v2 checkpoint restored via onLoad: "+file+
-            " layers="+std::to_string(checkpoint.scene.size()));
-        return true;
+        return RestoreCheckpointV2(checkpoint,file,handler->second);
     }
 
     NativeSave snapshot;std::string error;
     const bool decoded=native ? DecodeNativeSave(bytes,snapshot,error)
                               : DecodeVariableBank(bytes,true,snapshot.variables);
     if(!decoded) {Log(kLogError,"load: invalid snapshot "+file+": "+error);return false;}
+    // Our own default format is native BOWS + ARCV v2 sidecar. The sidecar is
+    // authoritative (wait/scopes/backlog/audio/lyevent/text journal); a native
+    // file without it is an original save and falls through to the native
+    // field replay below.
+    if(native && snapshot.has_sidecar) {
+        CheckpointV2 checkpoint;std::string sidecar_error;
+        if(DecodeCheckpointV2(snapshot.sidecar,checkpoint,sidecar_error))
+            return RestoreCheckpointV2(checkpoint,file,handler->second);
+        Log(kLogWarn,"load: native sidecar ignored: "+sidecar_error);
+    }
     if(!ValidateBankGraphs(L_,snapshot.variables,error)) {Log(kLogError,"load: "+error);return false;}
     for(const auto& c:snapshot.layers)
         if(c.name!="lyc" && c.name!="lyprop" && c.name!="lyevent" && c.name!="lytween" && c.name!="anime") {

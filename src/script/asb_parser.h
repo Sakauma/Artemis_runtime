@@ -114,6 +114,11 @@ public:
     // the framework's onLoad restorer re-establishes click/timer waits.
     bool BuildFlowFromNativeVm(const NativeVmState&, CheckpointFlow*,
                                std::string& error) const;
+    // Inverse mapping used when SaveSnapshot writes a native BOWS: encode the
+    // live cursor and return stack as native carets (executable-line ordinals,
+    // labels excluded). The accompanying ARCV sidecar is authoritative for the
+    // port; these fields keep the file structurally native.
+    bool CaptureNativeVm(NativeVmState*, std::string& error) const;
     // External events may yield into native script commands. A handler with
     // no control transfer is completed synchronously by EndEvent.
     uint64_t BeginEvent(LuaEngine& lua);

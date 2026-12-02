@@ -42,6 +42,7 @@ class Audio;
 struct SavedCommand;
 class AudioChannels;
 class AsbRunner;
+struct CheckpointV2;
 
 class LuaEngine {
 public:
@@ -368,6 +369,10 @@ public:
     // the [save] tag / a [reset] reboot.
     bool SaveSystemData();
     bool SaveSnapshot(const std::string& file);
+    // Shared ARCV-v2 restore path used by the ARCV container and by the
+    // sidecar of a native BOWS slot. Validation happens before any mutation.
+    bool RestoreCheckpointV2(const CheckpointV2&, const std::string& file,
+                             const std::string& onload_fn);
     // Record what is audible right now as checkpoint commands, and replay
     // them on load (the original keeps the same tag tables in its save
     // object; a load must restore BGM/SE, not just the scene).

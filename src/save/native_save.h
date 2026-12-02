@@ -5,6 +5,14 @@
 #include <vector>
 namespace artc {
 using VariableBank = std::map<std::string, std::string>;
+
+// Root field reserved by this port for the ARCV v2 checkpoint that rides along
+// with a native BOWS file. The original deserializer is directory-driven and
+// ignores unknown root ids, and the payload is self-identifying ("ARCV"), so a
+// native file stays readable while our loader keeps the extra state (flow
+// wait/macro scopes, backlog pages, audio replay list, lyevent registrations,
+// text replay journal) that the native fields do not express.
+inline constexpr uint32_t kNativeSidecarField = 200;
 struct SavedCommand {
     std::string name;
     std::map<std::string,std::string> attrs;
@@ -77,6 +85,10 @@ struct NativeSave {
     std::map<std::string,std::vector<SavedCommand>> layer_sets;
     std::map<std::string,std::vector<SavedCommand>> text;
     NativeVmState vm;
+    // Optional ARCV v2 checkpoint bytes (raw field 200). Present on saves
+    // written by this port; absent on original/native files.
+    bool has_sidecar = false;
+    std::vector<uint8_t> sidecar;
 };
 struct NativeGlobals {
     std::map<std::string,std::string> variables;

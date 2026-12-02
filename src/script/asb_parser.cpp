@@ -632,6 +632,84 @@ bool AsbRunner::BuildFlowFromNativeVm(const NativeVmState& vm,
     return true;
 }
 
+namespace {
+void FillNativeCommand(const AsbLine& line, NativeCommand* command) {
+    command->line = line.lineno > 0 ? static_cast<uint32_t>(line.lineno) : 0;
+    command->name = line.command;
+    command->attrs.clear();
+    for (const auto& kv : line.attrs) command->attrs.emplace(kv.first, kv.second);
+}
+
+// Raw line index (labels included) -> the native VM's executable ordinal.
+bool LineToNativeCaret(const AsbScript& script, size_t line_index, NativeCaret* caret) {
+    size_t ordinal = 0;
+    for (size_t i = 0; i < script.lines.size(); ++i) {
+        if (script.lines[i].is_label) continue;
+        if (i != line_index) { ++ordinal; continue; }
+        caret->line = static_cast<uint32_t>(ordinal);
+        FillNativeCommand(script.lines[i], &caret->command);
+        return true;
+    }
+    return false;
+}
+}  // namespace
+
+bool AsbRunner::CaptureNativeVm(NativeVmState* out, std::string& error) const {
+    error.clear();
+    if (!out) { error = "native VM capture has no output"; return false; }
+    if (!loaded_ || current_file_.empty() || script_.lines.empty()) {
+        error = "no script is loaded";
+        return false;
+    }
+    NativeVmState vm;
+    size_t line = pc_ < script_.lines.size() ? pc_ : script_.lines.size() - 1;
+    while (line < script_.lines.size() && script_.lines[line].is_label) ++line;
+    if (line >= script_.lines.size()) line = script_.lines.size() - 1;
+    vm.current.file = current_file_;
+    if (!LineToNativeCaret(script_, line, &vm.current)) {
+        error = "cannot map the current cursor";
+        return false;
+    }
+    vm.has_current = true;
+    std::map<std::string, AsbScript> parsed;
+    for (const auto& frame : callstack_) {
+        const AsbScript* frame_script = nullptr;
+        if (frame.file == current_file_) {
+            frame_script = &script_;
+        } else {
+            auto it = parsed.find(frame.file);
+            if (it == parsed.end()) {
+                AsbScript loaded_script;
+                if (!ParseCheckpointScript(packs_, frame.file, loaded_script, error)) return false;
+                it = parsed.emplace(frame.file, std::move(loaded_script)).first;
+            }
+            frame_script = &it->second;
+        }
+        if (!frame_script || frame_script->lines.empty()) {
+            error = "empty return frame script";
+            return false;
+        }
+        size_t frame_line = frame.pc < frame_script->lines.size()
+                                ? frame.pc
+                                : frame_script->lines.size() - 1;
+        while (frame_line < frame_script->lines.size() &&
+               frame_script->lines[frame_line].is_label)
+            ++frame_line;
+        if (frame_line >= frame_script->lines.size())
+            frame_line = frame_script->lines.size() - 1;
+        NativeCaret caret;
+        caret.file = frame.file;
+        if (!LineToNativeCaret(*frame_script, frame_line, &caret)) {
+            error = "cannot map a return frame";
+            return false;
+        }
+        vm.stack.push_back(std::move(caret));
+    }
+    vm.has_stack = true;
+    *out = std::move(vm);
+    return true;
+}
+
 void AsbRunner::EndEvent(uint64_t token) {
     if (!token || token != event_entry_) return;
     if (flow_revision_ == event_revision_) {

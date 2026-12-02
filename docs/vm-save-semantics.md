@@ -108,19 +108,34 @@ field 2/3/4/6（脚本栈 + PC）到 `CheckpointFlow` 等价结构，而不是�
 ### 4. 验证（2026-12-03）
 
 - `tools/save_audit.py` 8 档 × 3 帧：**8/8 min SSIM = 1.000000**，
-  `missing_face=0`、图层数逐档一致（`/tmp/save-audit-final3/report.md`）。
+  `missing_face=0`、图层数逐档一致（`~/games/HENPRI-port/save-audit/report-2026-12-03.md`，
+  默认原生 BOWS + sidecar 格式下复测）。
 - `tools/ab_check.sh`：8/8 冻结帧通过。
 - `tools/save_roundtrip.sh`：读 save0003 → 存档页写 09 → 新进程读回，
   读回快照与源存档同帧 **sha256 相同**（`04747f…`），不再是“已知差异”。
 - `/tmp/artemis-rel`、`/tmp/artemis-ll`、`/tmp/artemis-san`：各 36/36；
   `/tmp/artemis-cgl`：`retained framebuffer regression passed`；宿主构建通过。
 
-### 5. 尚未切换 / 后续
+### 5. 默认格式切换（2026-12-03）
 
-- **SaveSnapshot 默认仍写 ARCV**：ARCV 能携带 backlog/lyevent/audio sidecar 等
-  原生 BOWS 字段装不下的状态；`EncodeNativeSave` 的原生 VM 写回能力已实现并
-  roundtrip 测试，但“默认写原生 BOWS + sidecar marker”尚未切换（需要原版引擎
-  可读性验证，本机没有 Windows 运行环境）。
+**`SaveSnapshot` 现在默认写原生 BOWS + ARCV v2 sidecar**：
+
+- BOWS 主体：变量库（field 30）、图层命令（field 26，按层 id 分组）、
+  文本命令（field 24）、VM 光标/返回栈（field 1/2/3/4/5/6/36/51，来自
+  `AsbRunner::CaptureNativeVm`）。
+- Sidecar：root **field 200**（`kNativeSidecarField`），内容为完整 ARCV v2
+  检查点（瞬时 wait、macro scopes、backlog 页、audio 重放表、lyevent 注册、
+  文本重放日志）。payload 自带 `ARCV` 头，原版读档器按目录忽略未知 id。
+- 读档优先级：有 sidecar → 走 `RestoreCheckpointV2`（与旧 ARCV 完全同一路径）；
+  无 sidecar（原生存档）→ 走原生字段回放 + VM 光标恢复。
+- `RepairCompatibilitySaveDates` 现在同时识别 `ARCV`/`BOWS`/`BOWX` 槽位。
+- 迁移：旧 ARCV v1/v2 槽位仍可读；新槽位没有“旧格式 reader 无法识别”的
+  兼容问题（本移植自己读）。
+
+### 6. 仍未做 / 后续
+
+- 原版 HENPRI.exe 读取本移植写出的 BOWS 属于跨引擎互操作，本机无 Windows
+  运行环境（也未使用 CrossOver），未验证；这不影响本移植自身存读档。
 - `saveg.dat` (BOWG) 原版 field 2 是 `{name,size,bytes}` 三个 blob
   （g.script/g.system/g.config）；现有 `DecodeNativeGlobals` 按
   `map<string,string>` 读恰好能消费同名 key+blob，但语义上应补专门解析。

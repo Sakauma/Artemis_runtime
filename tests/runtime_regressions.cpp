@@ -2168,6 +2168,21 @@ int main(int argc, char** argv) {
         Check(scene.BeginTransition(0,100,{},0,0,0),"start checkpoint v2 transition");
         engine.SetTimedWait(20,false);
         Check(engine.SaveSnapshot("one.dat"),"commit v2 checkpoint");
+        {
+            std::vector<uint8_t> native_bytes;
+            artc::NativeSave native_slot;
+            std::string native_error;
+            Check(artc::ReadSaveFile((slot_dir/"one.dat").string(),native_bytes) &&
+                  native_bytes.size()>4 &&
+                  std::string(native_bytes.begin(),native_bytes.begin()+4)=="BOWS" &&
+                  artc::DecodeNativeSave(native_bytes,native_slot,native_error) &&
+                  native_slot.has_sidecar,
+                  "default slots are native BOWS with an ARCV sidecar");
+            artc::CheckpointV2 sidecar;
+            Check(artc::DecodeCheckpointV2(native_slot.sidecar,sidecar,native_error) &&
+                  sidecar.flow.current_file=="flow_sub.iet",
+                  "the sidecar carries the ARCV v2 flow");
+        }
         engine.DispatchTag("var",{{"name","scr"},{"data","changed"}});
         flow.DiscardFlow();
         scene.DeleteLayer("bg");

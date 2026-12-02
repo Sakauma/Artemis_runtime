@@ -308,6 +308,10 @@ bool EncodeNativeSave(const NativeSave &save, std::vector<uint8_t> &out,
         vm_fields.push_back({5, body.size()});
         body.U32(vm.autosave_mode);
     }
+    if (save.has_sidecar) {
+        vm_fields.push_back({kNativeSidecarField, body.size()});
+        body.data.insert(body.data.end(), save.sidecar.begin(), save.sidecar.end());
+    }
     const size_t directory = body.size();
     std::vector<std::pair<uint32_t, size_t>> root_fields{
         {24, text_off}, {26, layers_off}, {30, bank_off}};
@@ -354,6 +358,12 @@ bool DecodeNativeSave(const std::vector<uint8_t>& file,NativeSave& out,std::stri
             for(auto& command:entry.second)next.layers.push_back(command);
         next.text=a.Commands(24);
         DecodeNativeVm(a,next.vm);
+        std::optional<Reader> sidecar;
+        if(a.TryField(0,kNativeSidecarField,a.directory,sidecar)) {
+            next.sidecar.assign(sidecar->data.begin()+sidecar->pos,
+                                sidecar->data.begin()+sidecar->end);
+            next.has_sidecar=true;
+        }
         out=std::move(next);error.clear();return true;
     }catch(const std::exception& e){error=e.what();return false;}
 }
