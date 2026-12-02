@@ -46,6 +46,7 @@ bool Audio::Play(const std::string &key, const std::string &file, bool loop, int
 }
 bool Audio::PlayStream(const std::string&, std::unique_ptr<PcmStream>, int) { return false; }
 double Audio::PlaybackMs(const std::string&) const { return -1; }
+double Audio::DurationMs(const std::string&) const { return -1; }
 void Audio::Stop(const std::string &) {}
 void Audio::StopAll() {}
 bool Audio::IsPlaying(const std::string &) const { return false; }
@@ -264,6 +265,15 @@ double Audio::PlaybackMs(const std::string& key) const {
     if (!v) return -1;
     SLmillisecond ms=0;
     return (*v->play)->GetPosition(v->play,&ms)==SL_RESULT_SUCCESS ? ms : -1;
+}
+
+double Audio::DurationMs(const std::string& key) const {
+    const auto v = const_cast<Impl*>(impl_)->FindVoice(key);
+    if (!v || !v->source) return -1;
+    const int rate = v->source->SampleRate();
+    const uint64_t frames = v->source->FrameCount();
+    if (rate <= 0 || frames == 0) return -1;
+    return 1000.0 * static_cast<double>(frames) / static_cast<double>(rate);
 }
 
 void Audio::Stop(const std::string& key) {

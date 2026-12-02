@@ -431,6 +431,52 @@ int main() {
         Check(runner.StackFiles() == before, "invalid flow never changes runner stack");
     }
 
+    // ---- 5d) native BOWS caret/stack -> CheckpointFlow ----------------------
+    {
+        // Native save format counts only executable lines (labels excluded),
+        // and stack frames are return addresses. flow_sub.iet:
+        //   *sub / [stepFS1] / [stepFS2] / [return]
+        // flow_main.iet:
+        //   *start / [stepFM0] / [call ...] / [stepFM2] / [return]
+        // The captured native VM points at stepFS2 with one return frame that
+        // sits on the call, so restoring it must resume at stepFS2 and then
+        // return to stepFM2.
+        Trace trace;
+        artc::SetLogSink([&trace](int, const std::string &m) { trace.lines.push_back(m); });
+        artc::LuaEngine lua;
+        Check(lua.Init(&packs, ini, "android", 1280, 720), "lua init (native VM mapping)");
+        artc::AsbRunner runner;
+        runner.SetPackSource(&packs);
+        runner.SetLuaEngine(&lua);
+        artc::NativeVmState vm;
+        vm.has_current = true;
+        vm.current.file = "flow_sub.iet";
+        vm.current.line = 1;                  // stepFS2 (0-based executable ordinal)
+        vm.current.command.name = "stepFS2";
+        vm.has_stack = true;
+        artc::NativeCaret caller;
+        caller.file = "flow_main.iet";
+        caller.line = 1;                      // the [call] command
+        caller.command.name = "call";
+        vm.stack.push_back(caller);
+        vm.has_macros = true;
+        vm.macros = {"macro_x.iet"};
+        artc::CheckpointFlow flow;
+        std::string error;
+        Check(runner.BuildFlowFromNativeVm(vm, &flow, error), error);
+        Check(flow.current_file == "flow_sub.iet" && flow.frames.size() == 1,
+              "native VM builds current cursor and one return frame");
+        Check(flow.frames[0].file == "flow_main.iet" && flow.frames[0].pc == 3,
+              "native return frame resumes after the call command");
+        Check(!flow.wait.waiting && !flow.wait.timed,
+              "native VM mapping never restores a transient wait");
+        Check(runner.RestoreFlow(flow, error), error);
+        Run(runner, lua);
+        Check(trace.count("stepFS2") == 1 && trace.count("stepFM2") == 1,
+              "native VM flow resumes the saved command and returns to its caller");
+        artc::SetLogSink(nullptr);
+    }
+
     // ---- 6) omitted-file jump: in-file then cross-file label resolution ----
     {
         Trace trace;

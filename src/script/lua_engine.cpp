@@ -816,7 +816,10 @@ bool LuaEngine::RunEnterFrame() {
     }
     DrainHttp();
     PollTextInput();
-    if (sounds_) sounds_->Update(NowMs());
+    if (sounds_) {
+        sounds_->SetDeterministicClock(fixed_clock_);
+        sounds_->Update(NowMs());
+    }
     PollControlSkip();
     UpdateMouseAutohide();
     UpdateVideos();
@@ -2885,8 +2888,23 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
         for(const auto& command:checkpoint.scene) if(command.name=="video") {
             DispatchTag("video",{command.attrs.begin(),command.attrs.end()});
         }
-        if(script_runner_ && !script_runner_->RestoreFlow(checkpoint.flow,error)) {
-            Log(kLogError,"load: runner restore failed: "+error);return false;
+        // Restore the VM cursor/call stack, but not the engine's transient
+        // Lua waits. The original VM snapshot stores the script cursor and the
+        // return stack (BOWS root fields 3/4: CCaret file/line/state + Command);
+        // its wait state is re-established by the framework's onLoad restorer
+        // (`restore()` in system/adv/fileio.lua re-issues the click wait after
+        // jumping back into the saved message block). Re-applying the saved
+        // click wait here made the onLoad `jump main_blj` land on the restored
+        // cursor and stall, so the message block never re-ran and the
+        // message-window E-mote face stayed deleted (HANDOFF-9: save0001/4/7
+        // lost `1.80.mw.bb.2*`). Precise restore means cursor/stack only.
+        if(script_runner_) {
+            CheckpointFlow flow = checkpoint.flow;
+            flow.wait = {};
+            for (auto& frame : flow.frames) frame.wait = {};
+            if (!script_runner_->RestoreFlow(flow,error)) {
+                Log(kLogError,"load: runner restore failed: "+error);return false;
+            }
         }
         for(const auto& command:checkpoint.scene) if(command.name=="lyevent") {
             StoreLyevent(command.attrs.at("id"),{command.attrs.begin(),command.attrs.end()});
@@ -2942,6 +2960,24 @@ bool LuaEngine::LoadSnapshot(const std::string& file) {
             DispatchTag(c.name,{c.attrs.begin(),c.attrs.end()});
     }
     advance(LoadPhase::RebuildDerived);
+    // Native-VM cursor restore. The original loader rebuilds the current
+    // CCaret and its return stack from root fields 3/4 before onLoad; this
+    // port's native path historically ignored them. The caret is mapped onto
+    // the port's raw line index (labels excluded in the native ordinal) and
+    // restored without any transient wait, then onLoad runs exactly as in the
+    // original. A save without VM fields, or a caret whose script/command no
+    // longer matches, only logs and falls through to the legacy behaviour.
+    if(native && script_runner_ &&
+       (snapshot.vm.has_current || !snapshot.vm.stack.empty())) {
+        CheckpointFlow vm_flow;std::string vm_error;
+        if(script_runner_->BuildFlowFromNativeVm(snapshot.vm,&vm_flow,vm_error) &&
+           script_runner_->RestoreFlow(vm_flow,vm_error))
+            Log(kLogInfo,"load: native VM cursor restored: "+vm_flow.current_file+
+                " pc="+std::to_string(vm_flow.pc)+" frames="+
+                std::to_string(vm_flow.frames.size()));
+        else
+            Log(kLogWarn,"load: native VM cursor ignored: "+vm_error);
+    }
     if(!CallEvent(handler->second,{{"file",file}},false)) return false;
     Log(kLogInfo,std::string("load: ")+(native?"native snapshot":"legacy checkpoint")+
         " restored via onLoad: "+file+" layers="+std::to_string(snapshot.layers.size()));

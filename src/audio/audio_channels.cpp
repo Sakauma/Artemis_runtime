@@ -24,6 +24,8 @@ bool AudioChannels::Play(const std::string& channel, const std::string& file,
     v.channel = channel;
     v.file = file;
     v.loop = loop;
+    v.start_ms = now;
+    v.duration_ms = loop ? -1 : output_.DurationMs(key);
     v.gain = {now, double(time), float(time > 0 ? 0 : gain), float(gain)};
     voices_[key] = v;
     current_[channel] = key;
@@ -71,7 +73,17 @@ void AudioChannels::Pan(const std::string& channel, int pan, int time, double no
 
 bool AudioChannels::IsPlaying(const std::string& channel) const {
     const auto it = current_.find(channel);
-    return it != current_.end() && output_.IsPlaying(it->second);
+    if (it == current_.end()) return false;
+    if (deterministic_clock_) {
+        const auto voice = voices_.find(it->second);
+        if (voice != voices_.end()) {
+            const Voice& v = voice->second;
+            if (v.loop) return true;
+            if (v.duration_ms >= 0)
+                return now_ms_ < v.start_ms + v.duration_ms;
+        }
+    }
+    return output_.IsPlaying(it->second);
 }
 
 void AudioChannels::FinishChannel(const std::string& channel) {
@@ -101,9 +113,15 @@ std::vector<AudioChannels::VoiceState> AudioChannels::Snapshot() const {
 }
 
 void AudioChannels::Update(double now) {
+    now_ms_ = now;
     for (auto it = voices_.begin(); it != voices_.end();) {
         auto& v = it->second;
-        if ((v.stopping && v.gain.Done(now)) || !output_.IsPlaying(it->first)) {
+        bool finished;
+        if (deterministic_clock_ && v.duration_ms >= 0)
+            finished = now >= v.start_ms + v.duration_ms;
+        else
+            finished = !output_.IsPlaying(it->first);
+        if ((v.stopping && v.gain.Done(now)) || finished) {
             output_.Stop(it->first); // retire system renderer and decoded data
             const auto c = current_.find(v.channel);
             if (c != current_.end() && c->second == it->first) current_.erase(c);

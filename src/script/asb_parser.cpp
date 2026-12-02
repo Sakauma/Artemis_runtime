@@ -88,7 +88,8 @@ bool ParseAsb(const std::vector<uint8_t> &data, AsbScript *out) {
     return !out->lines.empty();
 }
 
-bool AsbRunner::Load(const std::vector<uint8_t> &image, const std::string &label) {
+bool AsbRunner::Load(const std::vector<uint8_t> &image, const std::string &label,
+                     bool run_load_lua) {
     AsbScript parsed;
     const bool binary = image.size() > 4 && image[0] == 'A' && image[1] == 'S' &&
                         image[2] == 'B' && image[3] == '\0';
@@ -111,7 +112,7 @@ bool AsbRunner::Load(const std::vector<uint8_t> &image, const std::string &label
     halted_ = false;
     pc_ = 0;
     pc_pending_ = false;
-    lua_chunks_loaded_ = !binary && lua_ != nullptr;
+    lua_chunks_loaded_ = run_load_lua && !binary && lua_ != nullptr;
     if (lua_chunks_loaded_) RunLoadTimeLuaChunks();
     if (!label.empty() && !FindLabel(label, &pc_)) {
         Log(kLogWarn, "asb: label not found: " + label);
@@ -509,7 +510,7 @@ bool AsbRunner::RestoreFlow(const CheckpointFlow& flow, std::string& error) {
             error = "script not found during restore: " + flow.current_file;
             return false;
         }
-        if (!Load(image, "")) {
+        if (!Load(image, "", /*run_load_lua=*/false)) {
             error = "script load failed during restore: " + flow.current_file;
             return false;
         }
@@ -535,6 +536,99 @@ bool AsbRunner::RestoreFlow(const CheckpointFlow& flow, std::string& error) {
     }
     if (lua_) lua_->RestoreWait(WaitFromCheckpoint(flow.wait));
     ++flow_revision_;
+    return true;
+}
+
+bool AsbRunner::MapNativeCaret(const AsbScript& script, const NativeCaret& caret,
+                               size_t* command_line, std::string& error) {
+    error.clear();
+    size_t ordinal = 0;
+    for (size_t i = 0; i < script.lines.size(); ++i) {
+        const AsbLine& line = script.lines[i];
+        if (line.is_label) continue;
+        if (ordinal++ != caret.line) continue;
+        if (!caret.command.name.empty() && caret.command.name != line.command) {
+            error = "native caret command mismatch at " + caret.file + ":" +
+                    std::to_string(caret.line) + " (expected " + caret.command.name +
+                    ", parsed " + line.command + ")";
+            return false;
+        }
+        if (caret.command.line != 0 && line.lineno > 0 &&
+            static_cast<uint32_t>(line.lineno) != caret.command.line) {
+            error = "native caret source-line mismatch at " + caret.file + ":" +
+                    std::to_string(caret.line) + " (expected " +
+                    std::to_string(caret.command.line) + ", parsed " +
+                    std::to_string(line.lineno) + ")";
+            return false;
+        }
+        if (command_line) *command_line = i;
+        return true;
+    }
+    error = "native caret line out of range: " + caret.file + ":" +
+            std::to_string(caret.line);
+    return false;
+}
+
+bool AsbRunner::BuildFlowFromNativeVm(const NativeVmState& vm,
+                                      CheckpointFlow* out, std::string& error) const {
+    error.clear();
+    if (vm.has_current && vm.current.file.empty()) {
+        error = "native VM has an empty current script";
+        return false;
+    }
+    if (!vm.has_current && vm.stack.empty()) {
+        error = "native VM snapshot has no caret";
+        return false;
+    }
+    if (!packs_) {
+        error = "native VM mapping needs a pack source";
+        return false;
+    }
+    CheckpointFlow flow;
+    std::map<std::string, AsbScript> parsed;
+    auto script_for = [&](const std::string& file, const AsbScript** script) -> bool {
+        auto it = parsed.find(file);
+        if (it == parsed.end()) {
+            AsbScript loaded;
+            if (!ParseCheckpointScript(packs_, file, loaded, error)) return false;
+            it = parsed.emplace(file, std::move(loaded)).first;
+        }
+        *script = &it->second;
+        return true;
+    };
+    if (vm.has_current) {
+        const AsbScript* script = nullptr;
+        if (!script_for(vm.current.file, &script)) return false;
+        size_t command = 0;
+        if (!MapNativeCaret(*script, vm.current, &command, error)) return false;
+        flow.current_file = vm.current.file;
+        flow.pc = command;
+    }
+    flow.loaded = vm.has_current;
+    flow.halted = false;
+    flow.pc_pending = false;
+    flow.wait = {};
+    flow.frames.reserve(vm.stack.size());
+    for (const auto& caret : vm.stack) {
+        const AsbScript* script = nullptr;
+        if (!script_for(caret.file, &script)) return false;
+        size_t command = 0;
+        if (!MapNativeCaret(*script, caret, &command, error)) return false;
+        // A stack frame is a return address: resume on the instruction after
+        // the call/command that pushed it.
+        if (command + 1 >= script->lines.size()) {
+            error = "native caret resume line out of range: " + caret.file;
+            return false;
+        }
+        CheckpointFrame frame;
+        frame.file = caret.file;
+        frame.pc = command + 1;
+        frame.halted = false;
+        frame.macro_scope = false;
+        frame.wait = {};
+        flow.frames.push_back(std::move(frame));
+    }
+    *out = std::move(flow);
     return true;
 }
 

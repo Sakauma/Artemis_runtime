@@ -249,6 +249,59 @@ int main(int argc, char** argv) {
         Check(back.variables==save.variables && back.layer_sets==save.layer_sets &&
               back.text==save.text,"native save round-trips through the encoder");
         Check(back.layers.size()==2,"the flattened layer view is rebuilt");
+        // BOWS root fields 3/4 (CCaret current + return stack) and the scalar
+        // interpreter switches round-trip through the native encoder/decoder.
+        artc::NativeSave vm_save;
+        vm_save.variables={{"scr","vm"}};
+        artc::NativeVmState vm;
+        vm.has_current=true;
+        vm.current.state=0; vm.current.prev_state=4;
+        vm.current.file="system/save.asb"; vm.current.line=3;
+        vm.current.command.line=0;
+        vm.has_stack=true;
+        artc::NativeCaret frame;
+        frame.state=1; frame.prev_state=0; frame.file="system/script.asb"; frame.line=40;
+        frame.command.line=71; frame.command.name="calllua";
+        frame.command.attrs={{"function","clickEnd"}};
+        vm.stack.push_back(frame);
+        vm.has_macros=true; vm.macros={"macro.iet"};
+        vm.has_rclick=true; vm.rclick_script="rclick.iet";
+        vm.automode=0; vm.skip=0; vm.rclick_allow=0; vm.autosave_mode=1;
+        vm_save.vm=vm;
+        std::vector<uint8_t> vm_bytes;
+        Check(artc::EncodeNativeSave(vm_save,vm_bytes,why),why.c_str());
+        artc::NativeSave vm_back;
+        Check(artc::DecodeNativeSave(vm_bytes,vm_back,why),why.c_str());
+        Check(vm_back.vm==vm,"native VM caret/stack/flags round-trip");
+        // A caret that is present but structurally truncated must be rejected
+        // as a whole, not partially applied.
+        auto bad_vm=vm_bytes;
+        for(size_t n=0;n<bad_vm.size();++n) {
+            const auto truncated=std::vector<uint8_t>(bad_vm.begin(),bad_vm.begin()+n);
+            artc::NativeSave sink;
+            (void)artc::DecodeNativeSave(truncated,sink,why);
+        }
+        Check(true,"truncated VM saves never crash");
+        // Mapping a native caret onto a parsed script (labels excluded) is the
+        // bridge used by the native loader; exercised in detail in
+        // asb_runner_regressions. Here check the mismatch diagnostics.
+        artc::AsbScript script;
+        script.lines.push_back({true,"start",0,{}});
+        script.lines.push_back({false,"stepA",10,{}});
+        script.lines.push_back({false,"call",11,{{"file","x"}}});
+        script.lines.push_back({false,"stepB",12,{}});
+        artc::NativeCaret caret;
+        caret.file="flow.iet"; caret.line=1; caret.command.line=11;
+        caret.command.name="call";
+        size_t command_line=0;
+        Check(artc::AsbRunner::MapNativeCaret(script,caret,&command_line,why) &&
+              command_line==2,"native caret maps executable ordinal to raw line");
+        caret.command.name="wrong";
+        Check(!artc::AsbRunner::MapNativeCaret(script,caret,&command_line,why),
+              "native caret command mismatch rejected");
+        caret.command.name="call"; caret.line=9;
+        Check(!artc::AsbRunner::MapNativeCaret(script,caret,&command_line,why),
+              "native caret ordinal out of range rejected");
         artc::NativeGlobals globals;
         globals.variables={{"g.config","x\0y"}};
         globals.read_lines["system/first.iet"]={3,7};

@@ -27,6 +27,13 @@ public:
     void Fade(const std::string& channel, int gain, int time_ms, double now_ms);
     void Pan(const std::string& channel, int pan, int time_ms, double now_ms);
     bool IsPlaying(const std::string& channel) const;
+    // Headless determinism: once enabled, a non-looping voice is considered
+    // playing until its decoded duration has elapsed on the game clock that is
+    // passed to Update(), instead of the backend's wall-clock playhead. The
+    // engine turns this on for ARTC_FIXED_CLOCK runs so a [wait se=] ending
+    // near a captured frame cannot shift the script by one frame between two
+    // runs of the same session (HANDOFF-9 save0003@3600).
+    void SetDeterministicClock(bool on) { deterministic_clock_ = on; }
     // Audible state of the live channels (for the save checkpoint): the file,
     // loop flag and current gain/pan targets. The original keeps the same tags
     // in its save object and replays them on load.
@@ -65,11 +72,15 @@ private:
         Ramp gain, pan;
         int last_gain = -1, last_pan = 2001;
         bool stopping = false;
+        double start_ms = 0;
+        double duration_ms = -1;  // decoded length; -1 = unknown / looping
     };
     float ScaleFor(const std::string& channel) const;
     Audio& output_;
     std::function<float(const std::string&)> scale_provider_;
     uint64_t serial_ = 0;
+    double now_ms_ = 0;
+    bool deterministic_clock_ = false;
     std::map<std::string, Voice> voices_;
     std::map<std::string, bool> known_;
     std::map<std::string, std::string> current_;

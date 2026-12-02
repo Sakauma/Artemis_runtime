@@ -102,6 +102,18 @@ public:
     CheckpointFlow CaptureFlow() const;
     bool ValidateFlow(const CheckpointFlow&, std::string&) const;
     bool RestoreFlow(const CheckpointFlow&, std::string&);
+    // Map a decoded native BOWS CCaret (root field 3/4) onto the parsed
+    // script's raw line index. `caret.line` is the original VM's executable
+    // ordinal: labels are excluded and commands count from zero. When the
+    // caret carries a command (field 8) the name and source line are checked
+    // against the parsed script, so a wrong ordinal/version fails loudly.
+    static bool MapNativeCaret(const AsbScript&, const NativeCaret&,
+                               size_t* command_line, std::string& error);
+    // Build a CheckpointFlow (cursor + return stack) from a native VM snapshot
+    // without touching the Lua/running state. No waiting state is produced:
+    // the framework's onLoad restorer re-establishes click/timer waits.
+    bool BuildFlowFromNativeVm(const NativeVmState&, CheckpointFlow*,
+                               std::string& error) const;
     // External events may yield into native script commands. A handler with
     // no control transfer is completed synchronously by EndEvent.
     uint64_t BeginEvent(LuaEngine& lua);
@@ -114,7 +126,12 @@ private:
     bool ExecuteOneLine(LuaEngine& lua);
     bool DrainDebugSkipTag(LuaEngine& lua);
     void FinishDebugSkip(LuaEngine& lua);
-    bool Load(const std::vector<uint8_t> &image, const std::string &label);
+    // `run_load_lua` executes a text .iet's [lua] file-init chunks. Ordinary
+    // jumps/calls need them; a save restore must not re-run file initializers
+    // (the original VM loader only rebuilds the cursor/stack, and re-running
+    // init code here duplicated side effects after a load).
+    bool Load(const std::vector<uint8_t> &image, const std::string &label,
+              bool run_load_lua = true);
     void RunLoadTimeLuaChunks();
     bool FindLabel(const std::string &label, size_t *pc);
     // Index every label of the currently loaded script to its file. The ADV

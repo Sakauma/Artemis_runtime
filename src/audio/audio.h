@@ -31,6 +31,11 @@ public:
     // Presented position, excluding PCM buffered ahead of the speaker.
     // Negative means the backend has no presentation clock (silent hosts).
     virtual double PlaybackMs(const std::string& key) const;
+    // Decoded length of the voice under `key` in milliseconds. Negative when
+    // the backend cannot report it (silent host / already retired). Used by
+    // deterministic headless runs to decide [wait se=] against the game clock
+    // instead of the audio device's real-time presentation clock.
+    virtual double DurationMs(const std::string& key) const;
 
     virtual void Stop(const std::string &key);
     void StopAll();

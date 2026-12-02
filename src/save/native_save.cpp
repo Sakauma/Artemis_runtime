@@ -1,6 +1,7 @@
 #include "save/native_save.h"
 #include <zlib.h>
 #include <cstring>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 namespace artc {
@@ -12,6 +13,10 @@ struct Reader {
     uint32_t U32() {
         if(end-pos<4)throw std::runtime_error("truncated native save");
         uint32_t n=0;for(unsigned i=0;i<4;++i)n|=uint32_t(data[pos++])<<(i*8);return n;
+    }
+    uint8_t U8() {
+        if(end==pos)throw std::runtime_error("truncated native save");
+        return data[pos++];
     }
     uint32_t Count() {auto n=U32();if(n>kMaxCount)throw std::runtime_error("native save count too large");return n;}
     std::string String() {
@@ -79,6 +84,14 @@ struct Archive {
         if(begin>end)throw std::runtime_error("BOWS field outside object");
         return {data,begin,end};
     }
+    // Optional-field variant used by the VM fields: older or synthetic saves
+    // may omit any of them without invalidating the rest of the snapshot.
+    bool TryField(uint32_t object,uint32_t id,size_t limit,std::optional<Reader>& out) const {
+        auto obj=objects.find(object);
+        if(obj==objects.end() || !obj->second.count(id))return false;
+        out.emplace(Field(object,id,limit));
+        return true;
+    }
     std::map<std::string,std::vector<SavedCommand>> Commands(uint32_t field) const {
         auto r=Field(0,field,directory);std::map<std::string,std::vector<SavedCommand>> result;
         const auto n=r.Count();size_t total=0;
@@ -91,6 +104,68 @@ struct Archive {
         r.End();return result;
     }
 };
+
+// CCaret / Command readers shared by root fields 3 (current caret) and 4
+// (return stack). Layouts: notes/bows-vm-fields.md §6/§7/§8.
+NativeCommand ReadNativeCommand(Reader& r) {
+    NativeCommand command;
+    command.line=r.U32();
+    command.name=r.String();
+    const auto n=r.Count();
+    for(uint32_t i=0;i<n;++i) {
+        auto key=r.String();
+        auto value=r.String();
+        if(!command.attrs.emplace(std::move(key),std::move(value)).second)
+            throw std::runtime_error("duplicate native command attribute");
+    }
+    return command;
+}
+
+NativeCaret ReadNativeCaret(Reader& r,unsigned depth) {
+    if(depth>16)throw std::runtime_error("native caret nesting too deep");
+    NativeCaret caret;
+    caret.state=r.U32();
+    caret.prev_state=r.U32();
+    caret.file=r.String();
+    caret.line=r.U32();
+    const auto children=r.Count();
+    caret.children.reserve(children);
+    for(uint32_t i=0;i<children;++i)caret.children.push_back(ReadNativeCaret(r,depth+1));
+    caret.command=ReadNativeCommand(r);
+    return caret;
+}
+
+void DecodeNativeVm(Archive& a,NativeVmState& out) {
+    std::optional<Reader> field;
+    if(a.TryField(0,3,a.directory,field)) {
+        out.current=ReadNativeCaret(*field,0);
+        field->End();
+        out.has_current=true;
+    }
+    if(a.TryField(0,4,a.directory,field)) {
+        const auto n=field->Count();
+        out.stack.reserve(n);
+        for(uint32_t i=0;i<n;++i)out.stack.push_back(ReadNativeCaret(*field,0));
+        field->End();
+        out.has_stack=true;
+    }
+    if(a.TryField(0,36,a.directory,field)) {
+        const auto n=field->Count();
+        out.macros.reserve(n);
+        for(uint32_t i=0;i<n;++i)out.macros.push_back(field->String());
+        field->End();
+        out.has_macros=true;
+    }
+    if(a.TryField(0,51,a.directory,field)) {
+        out.rclick_script=field->String();
+        field->End();
+        out.has_rclick=true;
+    }
+    if(a.TryField(0,1,a.directory,field))out.automode=field->U8();
+    if(a.TryField(0,2,a.directory,field))out.skip=field->U8();
+    if(a.TryField(0,6,a.directory,field))out.rclick_allow=field->U8();
+    if(a.TryField(0,5,a.directory,field))out.autosave_mode=field->U32();
+}
 }
 namespace {
 // ---- native writer -------------------------------------------------------
@@ -119,6 +194,23 @@ void PutCommands(Writer &w, const std::map<std::string, std::vector<SavedCommand
             w.Strings(c.attrs);
         }
     }
+}
+
+void PutNativeCommand(Writer &w, const NativeCommand &command) {
+    w.U32(command.line);
+    w.Str(command.name);
+    w.U32(uint32_t(command.attrs.size()));
+    for (const auto &kv : command.attrs) { w.Str(kv.first); w.Str(kv.second); }
+}
+
+void PutNativeCaret(Writer &w, const NativeCaret &caret) {
+    w.U32(caret.state);
+    w.U32(caret.prev_state);
+    w.Str(caret.file);
+    w.U32(caret.line);
+    w.U32(uint32_t(caret.children.size()));
+    for (const auto &child : caret.children) PutNativeCaret(w, child);
+    PutNativeCommand(w, caret.command);
 }
 
 void PutDirectory(Writer &w,
@@ -183,9 +275,45 @@ bool EncodeNativeSave(const NativeSave &save, std::vector<uint8_t> &out,
     body.data.insert(body.data.end(), text.data.begin(), text.data.end());
     body.data.insert(body.data.end(), layers.data.begin(), layers.data.end());
     body.data.insert(body.data.end(), bank.data.begin(), bank.data.end());
+    // Script-VM fields (root ids 1/2/3/4/5/6/36/51). They are only emitted
+    // when the caller supplied VM state, so existing native-save callers keep
+    // the exact previous byte layout.
+    std::vector<std::pair<uint32_t, size_t>> vm_fields;
+    const NativeVmState &vm = save.vm;
+    if (vm.has_current || vm.has_stack || vm.has_macros || vm.has_rclick) {
+        if (vm.has_current) {
+            vm_fields.push_back({3, body.size()});
+            PutNativeCaret(body, vm.current);
+        }
+        if (vm.has_stack) {
+            vm_fields.push_back({4, body.size()});
+            body.U32(uint32_t(vm.stack.size()));
+            for (const auto &caret : vm.stack) PutNativeCaret(body, caret);
+        }
+        if (vm.has_macros) {
+            vm_fields.push_back({36, body.size()});
+            body.U32(uint32_t(vm.macros.size()));
+            for (const auto &macro : vm.macros) body.Str(macro);
+        }
+        if (vm.has_rclick) {
+            vm_fields.push_back({51, body.size()});
+            body.Str(vm.rclick_script);
+        }
+        vm_fields.push_back({1, body.size()});
+        body.data.push_back(vm.automode);
+        vm_fields.push_back({2, body.size()});
+        body.data.push_back(vm.skip);
+        vm_fields.push_back({6, body.size()});
+        body.data.push_back(vm.rclick_allow);
+        vm_fields.push_back({5, body.size()});
+        body.U32(vm.autosave_mode);
+    }
     const size_t directory = body.size();
+    std::vector<std::pair<uint32_t, size_t>> root_fields{
+        {24, text_off}, {26, layers_off}, {30, bank_off}};
+    root_fields.insert(root_fields.end(), vm_fields.begin(), vm_fields.end());
     std::vector<std::pair<size_t, std::vector<std::pair<uint32_t, size_t>>>> objects{
-        {0, {{24, text_off}, {26, layers_off}, {30, bank_off}}},
+        {0, root_fields},
         {bank_off, {{2, bank_off}}}};
     PutDirectory(body, objects);
     body.U32(uint32_t(directory));
@@ -225,6 +353,7 @@ bool DecodeNativeSave(const std::vector<uint8_t>& file,NativeSave& out,std::stri
         for(auto& entry:next.layer_sets)
             for(auto& command:entry.second)next.layers.push_back(command);
         next.text=a.Commands(24);
+        DecodeNativeVm(a,next.vm);
         out=std::move(next);error.clear();return true;
     }catch(const std::exception& e){error=e.what();return false;}
 }

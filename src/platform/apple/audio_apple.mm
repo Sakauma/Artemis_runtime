@@ -377,6 +377,16 @@ double Audio::PlaybackMs(const std::string& key) const {
            static_cast<double>(v.sample_rate);
 }
 
+double Audio::DurationMs(const std::string& key) const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto it = impl_->voices.find(key);
+    if (it == impl_->voices.end() || !it->second) return -1;
+    const Voice &v = *it->second;
+    if (v.sample_rate <= 0 || v.total_frames == 0) return -1;
+    return 1000.0 * static_cast<double>(v.total_frames) /
+           static_cast<double>(v.sample_rate);
+}
+
 void Audio::Stop(const std::string &key) {
     std::lock_guard<std::mutex> lk(impl_->mutex);
     auto it = impl_->voices.find(key);
