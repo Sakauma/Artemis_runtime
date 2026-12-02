@@ -1309,7 +1309,12 @@ void InstallMacTextInput(artc::LuaEngine &lua) {
     // Flush only when the frame was redrawn. Swapping a buffer we did not draw
     // alternates between two different frames — visible flicker, especially on
     // text and hover highlights (the redraw gate skips most static frames).
-    if (g_engine->Presented()) [[self openGLContext] flushBuffer];
+    // Dev-only headless acceptance: skip the window swap so a background or
+    // occluded window cannot throttle the fixed-clock run to the display's
+    // vsync/App-Nap rate. Snapshots read the compositor FBO, so pixels are
+    // unchanged; only the presentation of the window is skipped.
+    static const bool skip_present = std::getenv("ARTC_NO_PRESENT") != nullptr;
+    if (g_engine->Presented() && !skip_present) [[self openGLContext] flushBuffer];
     if (g_engine->exit_requested) {
         g_engine->FinishAcceptance();
         if (g_exit_at_frame || g_engine->exit_code) {

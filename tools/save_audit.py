@@ -27,9 +27,13 @@ SAVE_FRAME = 3500
 def run(binary, game, save_dir, args, log):
     cmd = [binary, game, "--os", "windows", "--save-dir", save_dir,
            "--window", "800x450"] + args
-    env = dict(os.environ, ARTC_FIXED_CLOCK="1")
+    # ARTC_NO_PRESENT: the fixed-clock acceptance runs render into the
+    # compositor FBO (snapshots read that); swapping the window only ties the
+    # run to the display's vsync/App-Nap rate. Without it a background window
+    # periodically throttles to a few fps and blows the timeout.
+    env = dict(os.environ, ARTC_FIXED_CLOCK="1", ARTC_NO_PRESENT="1")
     with open(log, "w") as out:
-        p = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, env=env, timeout=240)
+        p = subprocess.run(cmd, stdout=out, stderr=subprocess.STDOUT, env=env, timeout=600)
     return p.returncode
 
 
