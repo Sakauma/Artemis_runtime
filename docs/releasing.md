@@ -1,26 +1,32 @@
-# 打包
+# 发布
 
-## 源码包
+## 准备版本
 
-先提交要发布的改动并更新 [CHANGELOG](../CHANGELOG.md)。用 `git archive` 从该提交打包，避免把工作目录里的游戏文件或个人存档一起带进去。
+更新 [CHANGELOG](../CHANGELOG.md)，提交要发布的代码，跑完[回归测试](../CONTRIBUTING.md)。在 Mac 上用这个提交重新构建，试一次存档、退出和读档。
+
+版本号在顶层 `CMakeLists.txt` 的 `project(... VERSION ...)` 中。发布说明写明提交号、Mac 配置和 FFmpeg 版本。
+
+## 打源码包
+
+在仓库根目录运行：
 
 ```sh
-git status --short
-git archive --format=zip --prefix=Artemis_runtime/ -o ../Artemis_runtime-source.zip HEAD
-unzip -Z1 ../Artemis_runtime-source.zip
-shasum -a 256 ../Artemis_runtime-source.zip
-git rev-parse HEAD
+REV="$(git rev-parse --short HEAD)"
+PACKAGE="../Artemis_runtime-$REV.zip"
+git archive --format=zip --prefix=Artemis_runtime/ --output="$PACKAGE" HEAD
+unzip -l "$PACKAGE"
+shasum -a 256 "$PACKAGE"
 ```
 
-检查文件清单中有源码、构建脚本、[许可证](../LICENSE)和[第三方声明](../THIRD_PARTY_NOTICES.md)。解压到新目录，按 [Mac 指南](macos.md)重新构建，跑[回归测试](../CONTRIBUTING.md)，再用自己的游戏数据试一次存档、退出、读档。发布说明里附上提交号和压缩包的 SHA-256。
+`git archive` 只打包已提交的文件。检查清单里有构建脚本、许可证和第三方声明，再把包解到新目录，按 [Mac 使用说明](macos.md)编译一次。游戏数据和存档不放进发布包。
 
-## Mac 可执行文件
+## 提供编译好的程序
 
-`artemis-mac` 是终端程序。分发前检查架构和链接的动态库：
+播放器在 `build-henpri/artemis-mac`。先检查架构和动态库：
 
 ```sh
 file build-henpri/artemis-mac
 otool -L build-henpri/artemis-mac
 ```
 
-在另一台 Mac 上确认 FFmpeg 等依赖能找到，再试一次[实际游玩](henpri-status.md)。随包注明 macOS、芯片和 FFmpeg 版本。
+它通过终端启动，并依赖 FFmpeg。分发前在另一台 Mac 上试运行，把依赖版本写进发布说明，随包保留 [LICENSE](../LICENSE) 和 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。

@@ -90,7 +90,7 @@
   提升到约 58fps（**不带快照区间**实测；带快照的区间会偏低，不作比较基准）。根因：
   `Compositor::EffectiveTransform` 按 id 线性查找祖先，以及 `PendingTextMs` 对无文字图层也
   计算 `EffectiveRect`。修复为惰性 id 索引 + 变换记忆 + 先排除无文字图层；失效规则写在
-  [维护手册 §14](engine-maintenance.md)。新增 `tests/compositor_index_regressions.cpp`，以调用计数断言复杂度（含等价与
+  [维护手册 §14](../engine-maintenance.md)。新增 `tests/compositor_index_regressions.cpp`，以调用计数断言复杂度（含等价与
   失效用例）。`EmoteScene::Load` 约 4.2s → 约 50ms（图集解码缓存）。这是单机单场景的帧率
   观察，**不是**设备或流畅对话验收。下文 E9 历史记录里“排序键构建中的祖先扫描性能”关注点
   已由本项针对 783 层场景处理，其他场景未测。
@@ -137,10 +137,10 @@
 > + 记录/回放驱动）的静态分析；历史计数混用了析构口径，现以 driver-contract 的
 > player 95 / device 25（均含析构）及 120 行 CSV 为准。18 条 record/replay 格式串
 > 支持名称与记录参数形状，**不恢复完整 ABI 或 native 时间单位**。
-> 旧临时分析见附录 C；持久证据见 `docs/emote-driver-contract.md` 与槽表。
+> 旧临时分析见附录 C；持久证据见 `docs/notes/emote-driver-contract.md` 与槽表。
 >
 > **维护约定**：改动 E-mote 子系统必须先扩 `tests/emote_regressions.cpp` 或
-> `tests/runtime_regressions.cpp`（[维护手册 §8](engine-maintenance.md)）；物理/网格等无法渲染的行为
+> `tests/runtime_regressions.cpp`（[维护手册 §8](../engine-maintenance.md)）；物理/网格等无法渲染的行为
 > 保持显式不实现，不做"假装"。
 
 ## 历史基线（已落地子集，勿重复实现；非当前全部验收）
@@ -173,7 +173,7 @@
 | E11 | `SetColor` RGB tint（colormultiply）/ 模型镜像位 | P2 | 无 | 驱动 `SetColor %d %f %f`、`metadata.mirror` |
 | E12 | `CalcLayerFrameInfo` 是否需要暴露 | P2 | E1 | `0x1000b370` |
 | E13 | 驱动 record/replay 用作差分验证工具 | P3 | Windows 参照环境 | `0x1001ae50` 命令解析 |
-| E14 | 实测游戏与 GL 冒烟矩阵（持续） | P0 | 真机 | [维护手册 §9](engine-maintenance.md) |
+| E14 | 实测游戏与 GL 冒烟矩阵（持续） | P0 | 真机 | [维护手册 §9](../engine-maintenance.md) |
 | E15 | 同步点与动画结束语义（`syncTime`/`skipToSync`） | P1 | 真实模型 | krkrsdl3 `GenerateAniTree` |
 | E16 | 命中测试（`contains`/`hitTest`、shape/blank 源） | P2 | 真实游戏调用 | krkrsdl3 `EmoteHitFrame` |
 | E17 | 播放状态序列化（`serialize`/`unserialize`） | P3（按需） | 存档系统 | krkrsdl3 `EmotePlayer` |
@@ -183,7 +183,7 @@
 > 「附录 D — krkrsdl3 对照」。E10/E15 的依据来自该实现。
 >
 > 可执行细化（WP0–WP11：契约对齐/眨眼/选择器/attrcomp/镜像/PSB/图集/曲线/命中测试…）
-> 见 [`docs/emote-detail-plan.md`](emote-detail-plan.md)。
+> 见 [`docs/notes/emote-detail-plan.md`](emote-detail-plan.md)。
 >
 > **契约修订（WP0，真实游戏脚本证据）**：Lua 层 transition/fade/progress 单位是
 > **帧**（60fps，`ex.frametime=16.666`）而非毫秒；`setScale(scale, origin_x,
@@ -199,7 +199,7 @@
 
 | 项 | 状态 |
 |---|---|
-| E1 | **完成**：`docs/emote-driver-contract.md`（18 项命名方法 + 导出/容器/未恢复清单） |
+| E1 | **完成**：`docs/notes/emote-driver-contract.md`（18 项命名方法 + 导出/容器/未恢复清单） |
 | E2 | 保持"等值反向"推断；未观察到真实调用，待含匹配变量的样本 |
 | E3 | Lua 面按脚本证据对齐（WP0）；驱动 flags bit0 清空语义与 Pass/Step 差异仍待真机复核 |
 | E4 | **完成**：新增 `ARTC_TEST_CGL`（macOS 离屏 CGL，无需 ANGLE/窗口）跑通 `compositor_regressions`，含分数灰度与 MODULATE2X `colormultiply` 像素断言 |
@@ -237,7 +237,7 @@
 
 1. 用 r2 对每个槽位函数做行为分类（getter/setter/转发/复杂逻辑），
    结合被调 trace 字符串、`axt` 调用图与字段偏移，给出槽位→候选名映射。
-2. 汇总为 `docs/emote-driver-contract.md`：槽位号、字节偏移、函数地址、
+2. 汇总为 `docs/notes/emote-driver-contract.md`：槽位号、字节偏移、函数地址、
    参数、返回值、语义与证据。
 3. 与现有 Lua 方法表逐项 diff，产出"缺失/差异"清单，作为 E2–E12 的输入。
 
@@ -828,7 +828,7 @@ diff 通过；不阻塞其他独立项。若重启，仍须满足下方真实会
 | `step()` 驱动 | 逐帧动画推进正常，无双重计时观感 |
 | 复杂模型 | 记录加载期"unsupported E-mote …"日志，回流 E8/E9 |
 
-必跑命令（[维护手册 §9](engine-maintenance.md)）：
+必跑命令（[维护手册 §9](../engine-maintenance.md)）：
 
 ```bash
 cmake -B build-test -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_TESTS=ON
@@ -961,7 +961,7 @@ LoadSnapshot/onLoad 重建链已只读审阅，现有 callback 合成断言不�
   时先收集样本。
 - **E15 已有官方反证**：不能照搬 KiriKiri 的三来源优先级；native tag sync、eventwait
   与 IsAnimating 分开。保留 legacy 扩展需明示边界，TagSync 及真实流程仍待验证。
-- 分析产物是 `/tmp` 临时文件，长期结论必须落盘到 `docs/emote-driver-contract.md`（E1）。
+- 分析产物是 `/tmp` 临时文件，长期结论必须落盘到 `docs/notes/emote-driver-contract.md`（E1）。
 
 ---
 

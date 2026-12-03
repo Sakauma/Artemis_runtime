@@ -1,22 +1,39 @@
-# 引擎源码导览
+# 源码导览
 
-Mac 播放器是 `artemis-mac`。要跟一次游戏启动，从 [mac_main.mm](../src/host/mac_main.mm) 开始：它创建 Cocoa 窗口和 OpenGL 上下文，把键盘、鼠标和每帧更新交给引擎。
+入口是 [src/host/mac_main.mm](../src/host/mac_main.mm)。它创建 Cocoa 窗口和 OpenGL 上下文，收集鼠标、键盘事件，再调用引擎完成一帧。
 
-| 模块 | 代码入口 |
-|---|---|
-| 初始化与资源 | [EngineContext](../src/core/engine_context.cpp) 连接各模块；[包管理器](../src/pack/pack_manager.cpp) 加载基础包和补丁。 |
-| 剧情 | [Lua 桥](../src/script/lua_engine.cpp) 连接游戏脚本与引擎；[ASB runner](../src/script/asb_parser.cpp) 处理跳转、调用和返回。 |
-| 画面与声音 | [图层合成器](../src/render/compositor.cpp)、[Apple 音频后端](../src/platform/apple/audio_apple.mm)、[FFmpeg 视频解码器](../src/render/video_decoder.cpp)。 |
-| 存读档 | [原生格式编解码](../src/save/native_save.cpp)、[文件写入](../src/util/save_storage.cpp)、[脚本执行位置的恢复](vm-save-semantics.md)。 |
+## 从启动到画面
 
-`artemis_core` 是供其他宿主使用的静态库，`artc` 是命令行工具。接入方式见[嵌入指南](embedding.md)。
+```text
+mac_main
+  └─ EngineContext
+      ├─ PackManager：打开资源包和补丁
+      ├─ Ini：读取 system.ini
+      ├─ Audio / AudioChannels：播放与逻辑声道
+      ├─ LuaEngine：执行游戏框架和标签
+      ├─ AsbRunner：执行剧情脚本
+      └─ Compositor：图层、文字和画面合成
+```
 
-## 调试工具
+[EngineContext](../src/core/engine_context.cpp) 分三步启动：`Open` 读取游戏配置，`Start` 初始化图形和 Lua，`BootFramework` 运行 `system/first.iet`。
 
-[合成回归测试](../CONTRIBUTING.md)使用[仓库自带的夹具](../tests/data/README.md)。下面的工具要用到本机的 HENPRI 数据，建议用游戏和存档的副本，并指定要测的播放器路径。
+游戏脚本通过 [LuaEngine](../src/script/lua_engine.cpp) 调用标签，标签入口在 [lua_tag_dispatch.cpp](../src/script/lua_tag_dispatch.cpp)，具体实现按功能放在 `lua_tags_*.cpp` 中。[AsbRunner](../src/script/asb_parser.cpp) 保存剧情位置、调用栈与等待状态，驱动剧情继续执行。
 
-- [ab_check.sh](../tools/ab_check.sh)：固定时钟和输入，把 8 个场景帧和本项目留存的哈希对比。
-- [save_roundtrip.sh](../tools/save_roundtrip.sh)：从存档界面写入空槽，在新进程里读回并打印截图哈希。[save_audit.py](../tools/save_audit.py) 用于比较多组存档的画面和图层。
-- [鼠标巡检](../tools/ui_click_sweep.py)和[键盘巡检](../tools/ui_key_sweep.py)：按界面检查点击和按键能否触发游戏的回调。
+渲染集中在 [compositor.cpp](../src/render/compositor.cpp)。字体图集由 [glyph_atlas.cpp](../src/render/glyph_atlas.cpp) 管理，人物演出在 `emote_*.cpp`，影片由 [VideoDecoder](../src/render/video_decoder.cpp) 解码。Mac 声音输出在 [audio_apple.mm](../src/platform/apple/audio_apple.mm)，声道与淡入淡出在 [audio_channels.cpp](../src/audio/audio_channels.cpp)。
 
-[历史 CLI 用法和功能清单](https://github.com/Sakauma/Artemis_runtime/blob/19efc2b558d463bfc8500a3570a9193196199afe/README.md)
+存档入口是 `LuaEngine::SaveSnapshot / LoadSnapshot`。[native_save.cpp](../src/save/native_save.cpp) 处理文件格式，[save_storage.cpp](../src/util/save_storage.cpp) 负责写盘。读档还会恢复脚本位置并调用游戏的 `onLoad`，具体过程见[存档笔记](vm-save-semantics.md)。
+
+## 构建目标
+
+- `artemis-mac`：Mac 播放器，直接编译带 OpenGL 的核心。
+- `artemis_core`：静态库，供 CLI、测试和其他宿主使用。
+- `artc`：资源检查和脚本调试工具。
+- `artemis`：Android JNI 库，产物为 `libartemis.so`。
+
+库的接入方式见[嵌入指南](embedding.md)，测试命令见[贡献指南](../CONTRIBUTING.md)。
+
+## 本地调试
+
+`ARTC_LAYER_TRACE=1` 打印图层操作，`ARTC_FRAME_TRACE=1` 记录慢帧和解码耗时。排查可重复的画面问题时，可以用 `ARTC_FIXED_CLOCK=1` 固定游戏时钟。
+
+[ab_check.sh](../tools/ab_check.sh) 对比留存的 8 个场景帧；[save_roundtrip.sh](../tools/save_roundtrip.sh) 和 [save_audit.py](../tools/save_audit.py) 检查跨进程存读档；[鼠标](../tools/ui_click_sweep.py)与[键盘](../tools/ui_key_sweep.py)巡检工具可批量触发界面操作。这些工具使用指定存档和场景，运行前准备一份游戏与存档副本。

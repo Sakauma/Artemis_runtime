@@ -47,7 +47,7 @@ Mac 真实游戏已观察到自动眨眼并拍到完整闭眼帧（见主计划�
 **增量补记**（完整分层见[主计划“增量补记”](emote-plan.md#execution-ledger)，此处只摘要）：
 - 合成/实现：读档后 say_6+shi_36（783 层，159 层有纹理）Mac 自研内核约 11→58fps（不带快照区间；
   带快照会偏低）。根因 `Compositor::EffectiveTransform` 按 id 线性找祖先、`PendingTextMs` 对无文字图层
-  白算 `EffectiveRect`；修复为惰性 id 索引 + 变换记忆 + 先排除无文字，失效规则见[维护手册 §14](engine-maintenance.md)，
+  白算 `EffectiveRect`；修复为惰性 id 索引 + 变换记忆 + 先排除无文字，失效规则见[维护手册 §14](../engine-maintenance.md)，
   新增 `tests/compositor_index_regressions.cpp` 以调用计数断言复杂度；`EmoteScene::Load`
   约 4.2s→约 50ms。蒙版缓存缺陷已修（e2bf7ca）。
 - 眨眼（WP1 相关）：闭眼帧多余淡紫新月根因是 `shirome` frameList 中段 type-0（`content=null`）被 `Sample()`
@@ -67,11 +67,11 @@ Mac 真实游戏已观察到自动眨眼并拍到完整闭眼帧（见主计划�
 eye edge / eyebrow nodes / mouth shape 未实现（降级加载并记录 `UnsupportedFeatures`）；
 E6 真实 v2 body 样本、E7 拆分样本、E8 移动端压缩格式样本、E17 需求门槛，E13 不启动。所有未达项回流账本，不以决策/暂缓/标题页截图替代原验收。无提交、暂存、发布或设备存档操作授权。
 
-> **定位**：`docs/emote-plan.md`（主计划，E1–E17）的执行细化。本文覆盖
+> **定位**：`docs/notes/emote-plan.md`（主计划，E1–E17）的执行细化。本文覆盖
 > 「可落到代码与夹具」的工作包（WP0–WP11），每项包含：目标、现状证据、
 > 设计、改动文件、实施步骤、回归夹具、验收标准、风险。
 >
-> **参考实现（只取行为/接口事实，不复制代码，[维护手册的独立兼容实现约束](engine-maintenance.md)）**：
+> **参考实现（只取行为/接口事实，不复制代码，[维护手册的独立兼容实现约束](../engine-maintenance.md)）**：
 > - `art3m1s-core`（`<local>/github- engine/art3m1s-core`，Artemis 生产宿主）：
 >   `crates/asb-interpreter/src/lua_engine.rs`（**Artemis Lua 契约**）、
 >   `crates/art3m1s-emote`（Rust 实现）、`src/runtime/emote.rs`（集成/眨眼）。
@@ -118,7 +118,7 @@ WP7 → E8；WP8 → E15；WP9 → E16；WP11 → E17。
 | WP8 sync/skipToSync | **部分**：推导 + C++ SkipToSync + 回归；Lua 注册待真机证据 | |
 | WP9 命中测试 | **已落地** | shape/blank/clip 源、rect/circle/point/quad、contains/hitTest |
 | WP10 网格细分 | **部分**：细分比率接通网格输出（默认 1.0 不变）；priority 已接到 Draw；meshSync 已实现有限形状作用域、待更充分回归，早期“无 bp/cc 载荷结项”已撤回；owner 层序返修及独立复审通过，P1 在限定合成/静态边界可关闭 | 见 WP10 当前修订及主计划 §E9 |
-| E1 契约文档 | **完成**：`docs/emote-driver-contract.md` | |
+| E1 契约文档 | **完成**：`docs/notes/emote-driver-contract.md` | |
 | E5/E12/E13/E17 | **决策完成**（见主计划「落地状态」） | |
 | E14 真机冒烟 | **部分完成（历史验证）**：host 冒烟、macOS CGL GL 回归及 TyranorNext 立绘验证曾通过；本机 `artemis-mac --tap/--snapshot` 曾记录存/读档及脸部改善，不能替代当前源码与官方精确 A/B 验收 | 本轮测试边界见主计划 §E9 |
 | 真实模型对齐（甜蜜女友3） | **已落地**：win-split 内容、motion 级 parameterize、stencil 子树、深度忽略、blank `w:h:ox:oy`、per-frame color、priority、`bm` 混合、盒中心原点、HOLD 子节点、stencil 蒙版合成；合成回归覆盖 | |
@@ -784,7 +784,7 @@ timeline、blend/剩余过渡恢复及限定目标的官方一致或明确无需
   复核；发现冲突时以实测游戏为准。
 - **WP6/WP7**：依赖样例文件；先收集加密/win-spec 模型再开工。
 - **WP8/WP10**：语义未证实，禁止先改行为。
-- 所有 WP 完成后同步更新 `docs/emote-plan.md` 状态与 README 能力表。
+- 所有 WP 完成后同步更新 `docs/notes/emote-plan.md` 状态与 README 能力表。
 
 ---
 

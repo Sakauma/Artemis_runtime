@@ -1,236 +1,146 @@
-# Embedding artemis-runtime
+# 嵌入运行时
 
-The repository builds both the official-shell Android `libartemis.so` and a
-portable static core. An embedded host owns its window, GL context, frame loop,
-input and UI; `EngineContext` owns packs, configuration, audio and the script and
-rendering graph. Flutter is not a dependency.
+`artemis::core` 是一个 C++17 静态库。宿主负责窗口、GL 上下文、输入和帧循环，`EngineContext` 管理游戏资源、Lua、脚本执行器、图层与音频。
 
-## CMake consumer
+<a id="cmake-consumer"></a>
 
-Pin a complete checkout (for example a Git submodule). Do not fetch a moving
-branch during configuration. An optional source path in the parent project is
-useful when editing the engine and host together.
+## 接入 CMake 项目
+
+直接把源码作为子目录加入：
 
 ```cmake
 add_subdirectory(third_party/artemis-runtime)
-target_link_libraries(my_runtime PRIVATE artemis::core)
+target_link_libraries(my_host PRIVATE artemis::core)
 ```
 
-As a subdirectory, CLI, JNI and Cocoa hosts default to off. A standalone macOS
-configure still builds the CLI and Cocoa host. `ARTC_BUILD_JNI=ON` builds the
-original Android shared library from the same core and unchanged JNI sources.
-Lua and the core are position independent; platform libraries propagate to the
-final consumer. `tests/embedded_consumer` demonstrates a shared-library consumer
-and rejects accidentally enabled upstream hosts.
+子项目默认只生成库，CLI、Mac 播放器和 JNI 目标默认关闭。图形与音频后端可以在父项目中选择，见下表。
 
-## Android host contract
-
-The Android consumer includes [Tyranor-Next at `2773d8d`](https://github.com/Weiss-UltimateSavior/Tyranor-Next/tree/2773d8de72a9196b4360adf2bde0aa7b512ed345),
-whose `com.ies_net.artemis.ArtemisActivity` is Kotlin source. Its
-`ArtemisActivityClean` selects the clean-room engine in a separate process:
-
-- The plugin packager places the built `libartemis.so` at
-  `<filesDir>/engine_plugins/artemis/current/arm64-v8a/libartemis-clean.so`.
-  Keep the upstream output name; the plugin filename belongs to the consumer.
-- `artemis_loader` calls `dlopen` with `RTLD_NOW | RTLD_GLOBAL` and forwards
-  `ANativeActivity_onCreate`. The Activity then calls `System.load` on the same
-  path to make its JNI methods available to ART.
-- The launcher's `getExternalFilesDir` supplies the game path. Validate startup,
-  native key input, video completion, dialogs, pause/resume and exit through this
-  actual host, in addition to checking the original shell contract.
-
-Source and symbol inspection found compatibility gaps against Tyranor-Next.
-Status after the Android compatibility change:
-
-- Tyranor declares `OnReadyPlayAssetDelivery(int, int, int)`, but the short-name
-  export accepts `jstring`, and [JNI resolution tries the short name first](https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html#resolving-native-method-names),
-  so the `__III` export alone cannot be selected. `JNI_OnLoad` now calls
-  `RegisterNatives` on `com/ies_net/artemis/ArtemisActivity` separately for
-  `(Ljava/lang/String;)V` and `(III)V`. A missing class or descriptor (the official
-  shell has no `(III)` variant; a loader that cannot see the Activity) is cleared and
-  ignored and never fails `JNI_OnLoad`. The `(III)` handler only logs. `FindClass`
-  initialises the Activity class if that has not happened yet; this is a same-thread
-  recursion when the Activity loads the library from its own static initialiser.
-  Not yet verified on a device.
-- Null strings passed to `OnClose`, `OnReadyPlayAssetDelivery(String)`,
-  `ExecuteTag` and `OnFinishPurchase` are tolerated (logged, no crash).
-- Still open (need official semantics or a product decision): `EmulateKeyEvent`
-  and `OnFinishVideo` only log; `ExecuteTag` addresses the separate DebugBridge
-  context, not the active NativeActivity context.
-- Tyranor's bundled audio bridge looks up **only** the mangled
-  `_ZN7artemis12CSoundDevice16PauseAllInstanceEv` and
-  `_ZN7artemis12CSoundDevice17ResumeAllInstanceEv` via `dlsym(RTLD_DEFAULT, ...)`.
-  The library now exports those names (real `artemis::CSoundDevice` static member
-  functions) and forwards to the same pause/resume code as the legacy unmangled
-  `PauseAllInstance` / `ResumeAllInstance`, which remain exported.
-- The engine thread now sleeps (16 ms) while no window/renderer is available
-  instead of spinning. Ordinary window changes preserve the session as described
-  below. A blocking
-  `[dialog]` returns immediately once Activity destruction has begun, so
-  `onDestroy` joining the engine thread cannot be held by a pending dialog.
-
-The Android library compiles and retains its entry points; Tyranor-Next runtime
-compatibility is not established by those checks. No Android device run was
-performed for this build integration.
-
-The mangled and unmangled audio hooks publish the same NativeActivity worker
-intent; they do not select a session through the non-owning Current registry.
-The worker consumes that intent separately from Activity/session pause.
-DebugBridge installation, tag execution and its direct audio operations use one
-host mutex. The hooks also apply the request to the DebugBridge-owned context;
-a pause requested before installation is inherited before its init script can
-start sounds. Neither audio path uses Current() to infer session ownership.
-
-### Android window and session recovery
-
-An ordinary NativeActivity pause or window-surface replacement does not imply
-loss of the EGL context. The renderer creates a compatible parking pbuffer;
-when the window disappears it binds the existing context there, releases only
-the window surface, and attaches a replacement surface to that same context.
-The Lua VM, script cursor, layers and glyph pages remain in the opened session.
-Window replacement does not call `ResetSession` or rerun `BootFramework`.
-
-Activity pause or an unavailable surface pauses script/animation clocks and
-audio, and discards stale queued input. Resume reattaches the surface, reapplies
-the swap interval, restores the clocks and forces a redraw. Legacy sound-only
-JNI pause intent remains separate from Activity/session pause.
-Suspension drops physical release edges without calling Lua. A drawable resume
-first handles a pending script reset; otherwise it cancels the old drag, clears
-its moved marker and dispatches at most one `dragout` before accepting new input.
-An unavailable/lost context never dispatches that deferred callback; reset drops
-cancellation state belonging to the old VM.
-
-A real `EGL_CONTEXT_LOST` is a different state. CPU session state is retained
-and rendering is suspended; lossless GL reconstruction is not implemented.
-The engine does not silently run the boot chain to mask this failure. Explicit
-script `[reset]` remains a requested session restart. This policy does not restore
-a session after Android kills the process. Original-shell and actual-device
-background/resume acceptance must be reported separately from fake-EGL tests.
-
-## Backend selection
-
-`ARTC_GRAPHICS_BACKEND` accepts AUTO, HEADLESS, GLES or DESKTOP_GL.
-`ARTC_AUDIO_BACKEND` accepts AUTO, OPENSL, APPLE or NULL.
-
-| Platform | AUTO graphics | AUTO audio |
-| --- | --- | --- |
-| Android | GLES | OpenSL ES |
-| iOS | GLES | APPLE (AudioUnit RemoteIO) |
-| Desktop core | Headless | Null |
-
-For macOS GLES tests, enable `ARTC_TEST_GLES` and provide ANGLE. Desktop OpenGL
-shader translation is selected by DESKTOP_GL, never merely by `__APPLE__`.
-Without ANGLE, macOS can still run the full GL regression on an offscreen CGL
-context: configure a test build with `ARTC_TEST_CGL=ON` (Darwin only). That
-target recompiles the core with the desktop GL backend and uses an offscreen
-FBO as the "screen" (a drawable-less CGL context has no default framebuffer).
-The APPLE audio backend (AudioUnit) is selected automatically on iOS and can be
-selected explicitly on macOS (`ARTC_AUDIO_BACKEND=APPLE`) for regression; the
-macOS desktop core still defaults to NULL audio. Its behavior checks live in
-`apple_audio_regressions` (macOS, needs a default output device). The Cocoa host
-is macOS-only.
-
-### Host-provided audio
-
-A platform without a built-in backend (the Linux desktop core is the common
-case) can supply its own sink instead of patching the engine. `artc::Audio`
-already owns the vorbis decoding and the per-key bookkeeping; only the playback
-entry points are virtual, so a host subclass renders PCM wherever it likes:
-
-```cpp
-struct AlsaAudio : artc::Audio {
-    bool Play(const std::string &key, const std::string &file, bool loop,
-              int vol1000) override;          // decode happens in the base class
-    void Stop(const std::string &key) override;
-    void SetVolume(const std::string &key, int vol1000) override;
-    // ...
-};
-
-artc::EngineContext ctx;
-ctx.SetAudioFactory([] { return std::make_unique<AlsaAudio>(); });
-ctx.Open(data_dir, "windows", {}, save_dir);
-```
-
-`Open()` calls the factory once; `EngineContext::audio()` then refers to the
-injected instance, and `[wait se=]`/`setonsoundfinish` keep working because the
-base class answers `IsPlaying()`/`PlaybackMs()` from the host's overrides.
-Platforms with a built-in backend ignore the factory unless it is set.
-
-If the parent already owns EGL/GLES (for example ANGLE), set `ARTC_GLES_TARGET`
-to an existing interface target that supplies both matching headers and libraries.
-Do not mix the host's ANGLE context with system EGL/GLES entry points.
-Otherwise Android uses system EGL/GLES, and other GLES builds find
-`unofficial-angle` plus EGL/GLES headers through CMake's search paths.
-
-`ARTC_ENABLE_FFMPEG` retains upstream's optional decoder behavior. Supply
-`FFMPEG_FOUND`, `FFMPEG_INCLUDE_DIRS` and `FFMPEG_LIBRARIES` when cross-compiling;
-on a native host pkg-config can discover it. Without FFmpeg, movie decoding is
-unavailable. Enabling the option alone does not prove a decoder was linked.
-
-## Verification status
-
-The Android column of the platform matrix means *builds and exports the twelve
-JNI entry points* - `libartemis.so` links and the symbol set is checked. It does
-not mean the host contract was accepted on a device: neither the official shell
-nor Tyranor-Next has been run against this build in the current line, and no
-same-frame comparison against the original kernel exists. Treat Android support
-as "builds, unverified at runtime" until that is recorded here.
-
-## Session ownership
-
-1. Call `EngineContext::Open(pack_or_directory, os_id, key[, save_dir])` before
-   creating the GL surface. Omit the fourth argument for the original sidecar
-   save layout. An explicit writable directory keeps saves separate from assets.
-2. Make the host's GL context current, then call `Start(true)` and
-   `BootFramework(false)`. `Start(false)` is for a headless bootstrap.
-3. Drive framework input, `RunEnterFrame`, queued tags, runner instructions,
-   compositor `Update`/`Draw`, and `EndFrame` from the host thread. Queued tags
-   already passed through the Lua filter; dispatch them with filtering disabled.
-4. `ResetSession` drops Lua and runner but retains audio, packs and compositor.
-   Hosts that stop audio during resets must explicitly stop voices and reset
-   logical channels. Original Android reset/window policies are unchanged.
-5. Call `Shutdown` while GL is still current, before destroying the host context.
-   It releases the graph and restores configuration defaults. A subsequent
-   `Open` may load a different game. Accessor references are then invalid.
-
-All mutable engine calls require host serialization. `Current` is a non-owning
-registry for legacy JNI hooks, not a concurrency or ownership API. Embedded hosts
-need not register themselves. The existing dialog callback is synchronous; an
-unset callback cancels the request. An asynchronous Flutter dialog requires a
-separate host/API change.
-
-## Reproducible checks
+也可以安装库后使用 `find_package`：
 
 ```sh
-cmake -S . -B build-test -DARTC_BUILD_TESTS=ON -DARTC_ENABLE_FFMPEG=OFF
-cmake --build build-test -j8
-ctest --test-dir build-test --output-on-failure
-cmake -S tests/embedded_consumer -B build-consumer -DARTC_ENABLE_FFMPEG=OFF
-cmake --build build-consumer -j8
-ctest --test-dir build-consumer --output-on-failure
+cmake -S . -B build-lib -DARTC_BUILD_MAC_HOST=OFF -DARTC_ENABLE_FFMPEG=OFF
+cmake --build build-lib --parallel 4
+cmake --install build-lib --prefix "$PWD/build-lib/install"
+cmake -S examples/embed -B build-example -DCMAKE_PREFIX_PATH="$PWD/build-lib/install"
+cmake --build build-example --parallel 4
+```
 
-cmake -S . -B build-android -G Ninja \
+下面是无窗口宿主的启动代码。[完整示例](../examples/embed/)还会打印舞台尺寸。
+
+```cpp
+#include "core/engine_context.h"
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+
+    artc::EngineContext engine;
+    if (!engine.Open(argv[1], "windows", {}, argc > 2 ? argv[2] : "")) return 1;
+    if (!engine.Start(false)) return 1;
+    return 0;
+}
+```
+
+第一个参数是游戏目录或包文件。第二个参数可选，用来单独指定存档目录。`"windows"` 选择游戏配置节。
+
+<a id="session-ownership"></a>
+
+## 启动和关闭会话
+
+交互宿主按以下顺序启动：
+
+1. `Open(data_dir, os_id, key, save_dir)` 打开包链、配置和音频，准备图层对象。
+2. 创建窗口并使 GL 上下文处于 current 状态。
+3. `Start(true)` 初始化 GL 资源与 Lua，安装需要的宿主回调。
+4. `BootFramework(false)` 运行游戏启动脚本并接好跳转、调用和返回。
+5. 窗口销毁前调用 `Shutdown()`，此时 GL 上下文仍需有效。
+
+`Open` 在已经打开时保留原有资源。要换游戏，先 `Shutdown`。`ResetSession` 只删除 Lua 和脚本执行器，保留包、音频和合成器；重新开始会话时再调用 `Start` 与 `BootFramework`。
+
+所有引擎操作在宿主的同一线程或同一把锁下执行。`Current / SetCurrent` 是旧 JNI 接口使用的非拥有引用，不负责线程同步。
+
+帧循环参考 [Mac 宿主](../src/host/mac_main.mm) 的 `Tick`、`DrainQueued` 和 `Step`：
+
+- 送入鼠标、键盘事件，调用 `RunEnterFrame`。
+- 排空标签队列，执行剧情，遇到等待态停下。`PopQueuedTag` 取出的标签已过滤过，重新派发时用 `DispatchTag(..., false)`。
+- 调用合成器 `Update`，提交待上传的解码结果，再决定是否绘制。
+- 完成绘制、交换缓冲，调用 `EndFrame` 清除本帧输入边沿。
+
+对话框通过同步回调交给宿主；未设置回调时按取消处理。
+
+<a id="backend-selection"></a>
+
+## 选择图形和音频后端
+
+| 选项 | 值 | 默认选择 |
+|---|---|---|
+| `ARTC_GRAPHICS_BACKEND` | `AUTO / HEADLESS / GLES / DESKTOP_GL` | Android、iOS 为 GLES；桌面核心为 HEADLESS |
+| `ARTC_AUDIO_BACKEND` | `AUTO / OPENSL / APPLE / NULL` | Android 为 OPENSL，iOS 为 APPLE，桌面核心为 NULL |
+| `ARTC_GLES_TARGET` | 已存在的 CMake target | 宿主提供的 EGL/GLES 头文件与库 |
+| `ARTC_ENABLE_FFMPEG` | `ON / OFF` | ON，找到依赖后启用 |
+| `ARTC_REQUIRE_FFMPEG` | `ON / OFF` | OFF；设为 ON 后缺依赖会终止配置 |
+
+Mac 播放器单独编译桌面 OpenGL 路径，音频需显式选 `APPLE`。[Mac 构建脚本](../tools/build-henpri-macos.sh)已经设置这些选项。
+
+提供 ANGLE 的宿主可以把 `ARTC_GLES_TARGET` 指向自己的接口 target，让上下文、头文件和链接库来自同一套实现。不指定时，Android 使用系统 EGL/GLES，其他 GLES 构建查找 `unofficial-angle`。
+
+原生构建通过 pkg-config 查找 FFmpeg。交叉编译可传入 `FFMPEG_FOUND`、`FFMPEG_INCLUDE_DIRS` 和 `FFMPEG_LIBRARIES`；配置输出会显示解码器是否启用。
+
+<a id="host-provided-audio"></a>
+
+### 使用宿主的音频输出
+
+在 `Open` 前通过 `SetAudioFactory` 提供 `Audio` 子类：
+
+```cpp
+engine.SetAudioFactory([] {
+    return std::make_unique<MyAudio>();
+});
+```
+
+子类实现 `Play / PlayStream / Stop / SetVolume / SetPan`，并根据播放状态回答 `IsPlaying / PlaybackMs / DurationMs`。`[wait se=]` 和声音结束回调使用这些查询。
+
+<a id="android-host-contract"></a>
+
+## Android 宿主接口
+
+Android 目标保留 NativeActivity 与 JNI 入口，产物名称为 `libartemis.so`：
+
+```sh
+cmake -S . -B build-android \
   -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21 \
   -DARTC_BUILD_JNI=ON -DARTC_BUILD_CLI=OFF -DARTC_ENABLE_FFMPEG=OFF
-cmake --build build-android -j8
+cmake --build build-android --parallel 4
 python3 tools/check_android_exports.py build-android/libartemis.so \
   --nm "$ANDROID_NDK/toolchains/llvm/prebuilt/$NDK_HOST_TAG/bin/llvm-nm"
-cmake --install build-android --prefix build-android/install
 ```
 
-Also configure `tests/embedded_consumer` with the Android toolchain to verify
-final linking without the JNI host. For shell-only GLES regressions explicitly
-select HEADLESS graphics; this configuration must not be shipped in the app.
-A device may disallow unsigned shell executables; report that restriction and
-validate with a signed application instead.
+`ANDROID_NDK` 指向 NDK 安装目录，`NDK_HOST_TAG` 取该目录下实际的宿主工具链名，例如 `darwin-x86_64` 或 `linux-x86_64`。
 
-The export checker protects the six original JNI names plus bootstrap, the existing
-extra entry points and the two mangled `CSoundDevice` audio hooks (14 names; extra
-exports remain allowed). The checker itself is covered on any host by the
-`android_exports_checker` ctest (fake `nm`), and the JNI helper logic (null-safe
-string conversion, dialog poll exit, idle sleep) by `android_jni_util_regressions`.
-It does not prove Java descriptors or runtime behavior. Test
-Tyranor-Next and the original shell on Android separately, including the gaps
-listed above. Native iOS SDK builds, Apple audio, and platform texture/lifecycle
-integration are separate requirements.
+JNI 实现在 [jni_bridge.cpp](../src/jni/jni_bridge.cpp)。`OnReadyPlayAssetDelivery` 的 String 与三个 int 重载分别用 `RegisterNatives` 绑定；音频暂停同时保留旧 C 名称和 `artemis::CSoundDevice` 的 C++ 符号。
+
+<a id="android-window-and-session-recovery"></a>
+
+### 重建窗口
+
+普通窗口替换只释放 EGL surface，现有 context 暂时绑定 parking pbuffer。Lua、剧情位置、图层和字形图集随会话保留。暂停时停止游戏时钟、清理输入；恢复时重新设置 swap interval 并强制重绘。真正的 `EGL_CONTEXT_LOST` 会暂停渲染，当前没有无损重建 GL 资源的路径。
+
+<a id="verification-status"></a>
+
+### 设备测试
+
+Android 构建与导出检查通过，当前尚无设备游玩记录。`EmulateKeyEvent`、`OnFinishVideo` 仍是日志处理，`ExecuteTag` 使用 DebugBridge 会话。[原宿主接入记录](https://github.com/Sakauma/Artemis_runtime/blob/22af589/docs/embedding.md)保留了 Tyranor-Next 的加载路径、方法签名与音频桥细节。
+
+<a id="reproducible-checks"></a>
+
+## 测试嵌入项目
+
+`tests/embedded_consumer` 用共享库消费核心，检查最终链接和子项目默认目标：
+
+```sh
+cmake -S tests/embedded_consumer -B build-consumer -DARTC_ENABLE_FFMPEG=OFF
+cmake --build build-consumer --parallel 4
+(cd build-consumer && ctest --output-on-failure)
+```
+
+完整核心测试见[贡献指南](../CONTRIBUTING.md)。Mac 离屏 GL 测试使用 `ARTC_TEST_CGL=ON`。
