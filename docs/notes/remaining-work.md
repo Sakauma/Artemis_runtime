@@ -3,7 +3,7 @@
 > 这是 11 月 30 日的排查笔记。存档格式和读回结果在 12 月 3 日已有更新，见[存档修复记录](vm-save-semantics.md#2026-12-0203-收口原生-vm-字段解码--读档语义修正)和[当前实测结果](../henpri-status.md)。
 
 更新：2026-11-30（提交 `49d3f4c` 之后）
-适用仓库：`Sakauma/Artemis_runtime`（`main`）
+适用仓库：`Sakauma/henpri-macos`（`main`）
 
 本文件只记录 **HENPRI 移植线**仍欠的东西；引擎层已关闭/已定案的项不再列出。
 项目目的、范围与"不提供游戏文件"声明见 [README](../../README.md)。

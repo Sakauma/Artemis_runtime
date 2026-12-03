@@ -32,8 +32,8 @@ brew install cmake pkgconf ffmpeg
 获取源码并编译：
 
 ```sh
-git clone https://github.com/Sakauma/Artemis_runtime.git
-cd Artemis_runtime
+git clone https://github.com/Sakauma/henpri-macos.git
+cd henpri-macos
 bash tools/build-henpri-macos.sh
 ```
 

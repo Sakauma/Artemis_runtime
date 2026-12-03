@@ -31,7 +31,7 @@
 - 增加窗口输入、存档恢复、字体、图层、音频和 E-mote 回归测试。
 - 整理 Mac 使用说明、源码导览和维护文档。
 
-12 月 3 日的存档复测结果见[测试记录](docs/henpri-status.md)。逐项开发记录保留在[旧版更新记录](https://github.com/Sakauma/Artemis_runtime/blob/22af589c544725bda4961e634b578c15ad369204/CHANGELOG.md)。
+12 月 3 日的存档复测结果见[测试记录](docs/henpri-status.md)。逐项开发记录保留在[旧版更新记录](https://github.com/Sakauma/henpri-macos/blob/22af589c544725bda4961e634b578c15ad369204/CHANGELOG.md)。
 
 ## 0.1.0 — 2026-11-28
 

@@ -9,8 +9,8 @@
 在装有 Xcode 命令行工具和 Homebrew 的 Mac 上编译：
 
 ```sh
-git clone https://github.com/Sakauma/Artemis_runtime.git
-cd Artemis_runtime
+git clone https://github.com/Sakauma/henpri-macos.git
+cd henpri-macos
 brew install cmake pkgconf ffmpeg
 bash tools/build-henpri-macos.sh
 ```

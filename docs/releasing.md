@@ -12,8 +12,8 @@
 
 ```sh
 REV="$(git rev-parse --short HEAD)"
-PACKAGE="../Artemis_runtime-$REV.zip"
-git archive --format=zip --prefix=Artemis_runtime/ --output="$PACKAGE" HEAD
+PACKAGE="../henpri-macos-$REV.zip"
+git archive --format=zip --prefix=henpri-macos/ --output="$PACKAGE" HEAD
 unzip -l "$PACKAGE"
 shasum -a 256 "$PACKAGE"
 ```

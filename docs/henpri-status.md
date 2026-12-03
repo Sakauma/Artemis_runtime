@@ -11,7 +11,7 @@
 - 从槽 03 读档，存入槽 09，退出后重新读回：指定帧的 SHA-256 相同。
 - 默认、HEADLESS/NULL、ASan 三组回归各通过 36 项；CGL 回归通过。
 
-[存档测试的详细记录](notes/vm-save-semantics.md#4-验证2026-12-03) · [画面采样脚本](../tools/ab_check.sh) · [CI](https://github.com/Sakauma/Artemis_runtime/actions)
+[存档测试的详细记录](notes/vm-save-semantics.md#4-验证2026-12-03) · [画面采样脚本](../tools/ab_check.sh) · [CI](https://github.com/Sakauma/henpri-macos/actions)
 
 ## 存档
 
