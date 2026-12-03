@@ -1,8 +1,6 @@
 name: ci
 
-# The repository is meant to be usable as an embedded library, so CI has to
-# prove two things: a clean checkout builds on both supported desktop
-# toolchains, and the host regression suite is green.
+# Exercise the player build without game data, alongside portable core tests.
 
 on:
   push:
@@ -64,6 +62,15 @@ jobs:
           code=$?
           set -e
           test "$code" -eq 2
+
+      - name: Build the HENPRI player configuration (Apple Silicon, no game assets)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install pkgconf ffmpeg
+          bash tools/build-henpri-macos.sh
+          lipo -verify_arch arm64 build-henpri/artemis-mac
 
   sanitizers:
     name: asan+ubsan (linux)

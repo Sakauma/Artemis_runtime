@@ -6,6 +6,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### HENPRI on macOS
+
+- Added a source build entry point for the playable Mac configuration (native
+  arm64, Apple audio, required FFmpeg). Generic library builds can still omit video.
+- Split the player guide and save-directory instructions from engine and historical
+  notes. The HENPRI status page distinguishes author playtesting from synthetic
+  and fixed-frame comparisons. No change to the renderer or game behavior.
+
 ### Tooling / diagnostics
 
 - The macOS host gained `--ui-dump out.tsv@frame` (enabled/visible click registrations

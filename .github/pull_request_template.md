@@ -1,24 +1,14 @@
-## 这个 PR 做了什么
+## 改了什么，解决哪一步的问题？
 
-<!-- 一句话说明，再补充必要的背景。 -->
+<!-- 文档/构建写清影响的命令；游戏行为写出现象与触发步骤。 -->
 
-## 影响面
+## 怎样验证？
 
-- [ ] 引擎核心（`src/core|script|render|audio|pack|save|util`）
-- [ ] 宿主（`src/host` / `src/jni` / `src/platform`）
-- [ ] 构建与发布（`CMakeLists.txt` / `cmake/` / CI）
-- [ ] 文档
+- 平台、芯片、构建选项：
+- 实际执行的命令与结果（或仅文档审阅）：
+- 如涉及 HENPRI，人工游玩检查到哪一步、哪些未检查：
 
-## 自查（与 `CONTRIBUTING.md` 一致）
+## 提交前
 
-- [ ] `ctest` 全绿（本机 35/35）
-- [ ] 新增/修改行为有对应回归（`tests/*_regressions.cpp` 并注册）
-- [ ] `grep -rn '/Users/\|/home/' src/` 为空
-- [ ] 依赖方向未被破坏（`src/render` 不 include `script/`；`script/*.h` 不 include `render/`）
-- [ ] 涉及用户可见行为 → 更新 `CHANGELOG.md`
-- [ ] 涉及宿主接口/嵌入方式 → 更新 `README.md` 或 `docs/embedding.md`
-- [ ] 新增第三方代码 → 已在 `THIRD_PARTY_NOTICES.md` 登记
-
-## 验证证据
-
-<!-- 贴关键日志/截图/对比数据；渲染或脚本语义改动请说明"改前 vs 改后"的对照方式。 -->
+- [ ] 无游戏本体、补丁、真实存档、截图/录屏或含个人信息的日志。
+- [ ] 玩家可见改动同步到对应指南；变更第三方代码时更新其来源与许可。

@@ -56,11 +56,14 @@ target_link_libraries(artemis_deps INTERFACE lua51 ZLIB::ZLIB)
 # Movie playback uses FFmpeg when the host provides it; the video decoder
 # compiles to a stub otherwise.
 option(ARTC_ENABLE_FFMPEG "Decode Artemis movies with FFmpeg" ON)
+option(ARTC_REQUIRE_FFMPEG "Fail configuration unless movie decoding is enabled" OFF)
+set(_artc_ffmpeg_enabled OFF)
 if(ARTC_ENABLE_FFMPEG)
     if(FFMPEG_FOUND)
         target_include_directories(artemis_deps INTERFACE ${FFMPEG_INCLUDE_DIRS})
         target_link_libraries(artemis_deps INTERFACE ${FFMPEG_LIBRARIES})
         target_compile_definitions(artemis_deps INTERFACE ARTC_HAS_FFMPEG=1)
+        set(_artc_ffmpeg_enabled ON)
     elseif(NOT CMAKE_CROSSCOMPILING)
         find_package(PkgConfig QUIET)
         if(PkgConfig_FOUND)
@@ -69,9 +72,21 @@ if(ARTC_ENABLE_FFMPEG)
             if(ARTC_FFMPEG_FOUND)
                 target_link_libraries(artemis_deps INTERFACE PkgConfig::ARTC_FFMPEG)
                 target_compile_definitions(artemis_deps INTERFACE ARTC_HAS_FFMPEG=1)
+                set(_artc_ffmpeg_enabled ON)
             endif()
         endif()
     endif()
+endif()
+if(ARTC_REQUIRE_FFMPEG AND NOT _artc_ffmpeg_enabled)
+    message(FATAL_ERROR
+        "This build requires FFmpeg movie decoding. Enable ARTC_ENABLE_FFMPEG and "
+        "install the libavformat/libavcodec/libavutil/libswresample/libswscale "
+        "development packages with pkg-config metadata (macOS: brew install pkgconf ffmpeg).")
+endif()
+if(_artc_ffmpeg_enabled)
+    message(STATUS "Artemis video: FFmpeg enabled")
+else()
+    message(STATUS "Artemis video: disabled (decoder stub)")
 endif()
 
 # ---- core engine (portable: pack/config/script/log/render/audio) ----

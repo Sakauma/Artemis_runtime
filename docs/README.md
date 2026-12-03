@@ -1,41 +1,26 @@
-# 文档索引 / Documentation index
+# 文档索引
 
-面向使用者的入口都在这里。仓库根目录的 `README.md` 是总览，本目录放分主题细节。
+本仓库交付的是 **HENPRI 在 Mac 上的运行时**。只想玩游戏，读前两份就够了；后面是维护现有实现的资料，不是玩家安装步骤。
 
-## 使用者
+## 玩家与复验者
 
-| 文档 | 内容 |
+- [在 Mac 上从零构建和运行](macos.md)：编译工具、游戏数据位置、隔离存档和排障。
+- [HENPRI 可玩状态](henpri-status.md)：作者实测设备、验证过什么、怎样回报另一次游玩。**当前状态以此页为准。**
+
+## 修改或理解运行时
+
+- [从启动到读档：代码与工具地图](engine-reference.md)；[合成回归与贡献约定](../CONTRIBUTING.md)。
+- [变更记录](../CHANGELOG.md)、[打包检查](releasing.md)、[第三方组件](../THIRD_PARTY_NOTICES.md)。
+- [嵌入接口与 Android 宿主合同](embedding.md)、[最小嵌入示例](../examples/embed/)：保留的开发接口，不是 HENPRI 的其他平台支持声明。
+
+## 历史与专题资料
+
+下列页面保留调试当时的假设、失败和修正。引用旧结果时请带上日期，不将它们当作当前待办。
+
+| 主题 | 从这里读 |
 |---|---|
-| [`../README.md`](../README.md) | 项目总览、平台支持矩阵、构建、CLI、作为库嵌入、诊断开关、发布 |
-| [`embedding.md`](embedding.md) | 宿主契约：Android JNI 导出、NativeActivity 入口、生命周期、GL/音频要求 |
-| [`../examples/embed/`](../examples/embed/) | 最小可编译宿主示例 |
-| [`../CHANGELOG.md`](../CHANGELOG.md) | 版本历史 |
-| [`remaining-work.md`](remaining-work.md) | HENPRI 移植线的未完成/未验证清单（含哪些必须原版环境） |
+| 存读档与菜单 | [VM 状态与 12 月 3 日收口](vm-save-semantics.md) · [历史验收清单与巡检](remaining-work.md) · [菜单等待调查](menu-wait-review-20261011.md) |
+| E-mote | [已证实的能力与边界](emote-capability-evidence.md) · [格式证据](emote-format-evidence.md) · [驱动接口](emote-driver-contract.md) · [历史计划](emote-plan.md) / [细目](emote-detail-plan.md) |
+| 代码演化 | 优化笔记 [第一](optimization-tier1.md)、[第二](optimization-tier2.md)、[第三](optimization-tier3.md) 梯队 · [Android 历史修复](android-fixes-review-series.md) · [早期设计笔记](superpowers/) |
 
-## 贡献者
-
-| 文档 | 内容 |
-|---|---|
-| [`../AGENT.md`](../AGENT.md) | 引擎行为/分层/验证规范（**改动前必读**，中文） |
-| [`../AGENTS.md`](../AGENTS.md) | 贡献须知摘要 |
-| [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | 红线、构建测试、提交前自查、确定性 A/B 方法 |
-| [`releasing.md`](releasing.md) | 发版清单：版本来源、发布前门禁、打包、源码包自包含校验、卫生检查 |
-
-## 引擎内部设计
-
-| 文档 | 内容 |
-|---|---|
-| [`optimization-tier1.md`](optimization-tier1.md) / [`optimization-tier2.md`](optimization-tier2.md) / [`optimization-tier3.md`](optimization-tier3.md) | 三梯队优化的设计与落地记录 |
-| [`menu-wait-review-20261011.md`](menu-wait-review-20261011.md) | 菜单/等待流程的复核记录 |
-| [`android-fixes-review-series.md`](android-fixes-review-series.md) | Android 修复系列的评审记录 |
-| [`emote-plan.md`](emote-plan.md) / [`emote-detail-plan.md`](emote-detail-plan.md) / [`emote-driver-contract.md`](emote-driver-contract.md) | E-mote 子系统的计划与驱动契约 |
-| [`emote-format-evidence.md`](emote-format-evidence.md) / [`emote-capability-evidence.md`](emote-capability-evidence.md) | E-mote 格式与能力证据 |
-| [`superpowers/`](superpowers/) | 专题笔记 |
-
-## 与具体移植相关（不属于库本体）
-
-引擎在某个具体作品上的行为对齐记录（含原版二进制的定向逆向）保存在移植工作目录，
-不随库发布：
-
-- `ENGINE-REVERSE.md`：从原版可执行文件提取的标签表、字体属性词表、缓动名与覆盖矩阵
-- `HANDOFF-*.md` / `VERIFICATION.md`：移植进度与实测证据
+带游戏画面的对照图、真实存档和本地测试数据不随仓库发布。回报问题时请贴脱敏的步骤、日志片段或哈希，而不是上传资料本身。

@@ -13,6 +13,7 @@
 #include "render/video_player.h"
 #include "render/stb_image.h"
 #include "log/logger.h"
+#include <cmath>
 #include <cstdlib>
 #include <string>
 #include <vector>

@@ -1,63 +1,27 @@
-# 贡献指南 / Contributing
+# 参与维护
 
-先读 [`AGENT.md`](AGENT.md)：它是引擎的行为、分层与验证规范（中文），本文件只补充
-发布与协作相关的部分。
+本维护线只有一个游玩目标：[HENPRI 在 macOS 上可玩](docs/henpri-status.md)。新开一个议题时，先写清楚“在哪个界面、做了什么、玩家看到了什么”。没有游戏数据也可以改文档、构建脚本或跑合成测试。
 
-## 仓库红线
+## 报告游戏问题
 
-1. **独立兼容实现**：按文件格式、接口、标签语义与输入输出行为定义兼容范围；不复制
-   或改写未经许可的第三方实现。
-2. **不含游戏资产**：仓库中不放任何游戏图像/音频/包文件。测试夹具必须是合成的
-   （见 `tests/data/README.md`）。
-3. **新增第三方代码必须登记**：放进 `third_party/` 或 `src/` 的同时，在
-   `THIRD_PARTY_NOTICES.md` 补条目（来源、许可、用途）。
-4. **行为保持**：改渲染/脚本语义时，必须给出"改前 vs 改后"的等价性或差异证据。
+先按 [Mac 指南](docs/macos.md) 使用隔离的存档目录，再按[反馈模板](docs/henpri-status.md)记录提交、系统、芯片、游戏及补丁版本、是否可重现。分享去除个人路径和游戏内容后的日志片段；**不要提交游戏程序、资源包、补丁、真实存档、截图或录屏**。用于排障的对比图留在自己的机器上。维护者不接受商业支持请求。
 
-## 构建与测试
+## 运行不需要游戏文件的测试
 
-```bash
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_TESTS=ON -DARTC_BUILD_CLI=ON
-cmake --build build -j8
-ctest --test-dir build --output-on-failure        # 期望 36/36
+在仓库根目录运行。依赖为 CMake ≥ 3.16、C++17 工具链和 zlib 开发文件；图形、音频和视频相关测试按构建选项与依赖注册。
+
+```sh
+cmake -S . -B build-test -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_TESTS=ON -DARTC_BUILD_MAC_HOST=OFF
+cmake --build build-test --parallel 4
+(cd build-test && ctest --output-on-failure)
 ```
 
-只想要库（不含宿主/命令行）：
+报告本次实际的「通过数 / 注册数」和后端，不把某次机器上的计数写成固定预期。通过这组测试说明合成夹具覆盖的逻辑通过；真实声音、影片、输入与存读档续玩仍用 [Mac 玩家构建](docs/macos.md) 验证。
 
-```bash
-cmake -B build-lib -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_MAC_HOST=OFF
-cmake --build build-lib
-```
+## 改动约定
 
-`ARTC_AUDIO_BACKEND=AUTO|OPENSL|APPLE|NULL` 选择音频后端；没有内建后端的
-平台用 `EngineContext::SetAudioFactory` 注入自己的实现（见 README 的"平台支持"）。
-
-## 提交前自查
-
-- [ ] `ctest` 全绿；新增行为有对应回归（放 `tests/*_regressions.cpp` 并注册到
-      `tests/CMakeLists.txt`）。
-- [ ] 没有引入绝对路径（`grep -rn '/Users/\|/home/\|C:\\\\' src/` 应为空）。
-- [ ] 改动涉及用户可见行为时，更新 `CHANGELOG.md`。
-- [ ] 改动涉及宿主接口时，更新 `README.md` / `docs/embedding.md`。
-- [ ] 依赖方向未被破坏：
-
-```bash
-grep -rn '#include "script/' src/render/     # 应为空
-grep -rn '#include "render/' src/script/*.h  # 应为空
-```
-
-## 渲染/脚本行为改动的验证方式
-
-引擎内置了确定性时钟，便于做可复现的 A/B：
-
-```bash
-ARTC_FIXED_CLOCK=1 ./build/artemis-mac <data-dir> --frames 3000 \
-  --load-slot save0001.dat@2000 --snapshot /tmp/a.png@2900
-# 另一侧：ARTC_PARALLEL_DECODE=0 或 ARTC_DECODE_THREADS=N，再逐像素比对
-```
-
-`--dump-layers` 打印图层几何/纹理表，配合 `ARTC_LAYER_TRACE=1` 可以定位
-"几何与纹理不一致"这类问题。
-
-## 许可
-
-源码为 GPL v3（见 `LICENSE`）。提交即表示同意以同一许可发布。
+- 文档或构建入口：从一个新的构建目录照抄命令，说明在哪个平台验证，哪些步骤尚未在真机执行。
+- 引擎行为：先读[代码地图](docs/engine-reference.md)和[分层约定](AGENT.md)。改到哪条行为，就添加相应的合成回归；若影响本作，再记录实机前后差异，不以截图哈希代替实际操作。
+- 渲染与脚本方向保持不变：`src/render/` 不依赖 `src/script/`，脚本公共头不引入渲染实现。共享核心的改动保留既有宿主接口，不引入新的游玩平台承诺。
+- 测试资源自行合成（见 [tests/data](tests/data/README.md)）。以文件格式、接口与可观察行为定义兼容性；不复制无许可的第三方实现。新增第三方组件需登记[来源、用途与许可证](THIRD_PARTY_NOTICES.md)。
+- 对玩家可见的变化更新 [CHANGELOG](CHANGELOG.md) 及相应指南。代码按仓库现有 [GPL v3](LICENSE) 贡献；第三方许可证与游戏权利独立。

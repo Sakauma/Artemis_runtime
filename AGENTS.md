@@ -1,8 +1,10 @@
 # Contributor instructions
 
-Read `AGENT.md` before changing this repository. It is the canonical engine
-behavior, layering and validation guide. Embedded consumers are additional hosts;
-the official-shell-compatible Android `libartemis.so` remains a required product.
+This maintenance line targets playable HENPRI on macOS; see
+[`docs/henpri-status.md`](docs/henpri-status.md) for the accepted scope.
+Read `AGENT.md` for engine layering and regression conventions. Preserve the
+existing Android library and embedding interfaces when touching shared code;
+they are not additional gameplay targets for this project.
 
 Keep Android JNI method signatures, NativeActivity entry points and existing host
 defaults intact when adding embedded build options. Do not introduce Flutter or

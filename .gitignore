@@ -11,6 +11,16 @@ build-android/
 *.dylib
 
 # game assets / packs (never ship)
+/local-game/
+/screenshots/
+*.mp4
+*.psb
+*.psb.m
+*.exe
+save[0-9][0-9][0-9][0-9].dat
+save[0-9][0-9][0-9][0-9].png
+saveg.dat
+autosave.dat
 *.pfs
 *.pfs.*
 *.ogg

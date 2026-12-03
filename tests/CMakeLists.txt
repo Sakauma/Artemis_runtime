@@ -78,7 +78,9 @@ add_test(NAME emote_regressions COMMAND emote_regressions)
 add_executable(audio_stream_regressions audio_stream_regressions.cpp)
 target_compile_definitions(audio_stream_regressions PRIVATE
     ARTC_TEST_DATA="${ARTC_TEST_DATA_DIR}")
-target_link_libraries(audio_stream_regressions PRIVATE artemis_core)
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+target_link_libraries(audio_stream_regressions PRIVATE artemis_core Threads::Threads)
 add_test(NAME audio_stream_regressions COMMAND audio_stream_regressions)
 
 add_executable(audio_ownership_regressions audio_ownership_regressions.cpp)
