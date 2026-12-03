@@ -9,7 +9,7 @@
 
 ## 修改或理解运行时
 
-- [从启动到读档：代码与工具地图](engine-reference.md)；[合成回归与贡献约定](../CONTRIBUTING.md)。
+- [从启动到读档：代码与工具地图](engine-reference.md) · [引擎维护手册](engine-maintenance.md) · [合成回归与贡献约定](../CONTRIBUTING.md)。
 - [变更记录](../CHANGELOG.md)、[打包检查](releasing.md)、[第三方组件](../THIRD_PARTY_NOTICES.md)。
 - [嵌入接口与 Android 宿主合同](embedding.md)、[最小嵌入示例](../examples/embed/)：保留的开发接口，不是 HENPRI 的其他平台支持声明。
 

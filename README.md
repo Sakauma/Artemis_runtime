@@ -1,8 +1,6 @@
 # HENPRI 的 macOS 原生移植 · Artemis_runtime
 
-这是一个个人技术实验：用 Mac 本机的 Artemis 兼容运行时读取《HENPRI》的原版数据，让这部游戏在 Apple Silicon Mac 上可以正常游玩。运行的是 Cocoa + OpenGL 宿主，不需要启动 Windows 版程序。
-
-**只做 HENPRI，只验 macOS。** 作者在 Apple M4、16 GB 的 MacBook 上做过人工游玩验收。这里的「可玩」看剧情能否推进、声音和演出能否跟上、退出后能否读档续玩，不指所有原版引擎行为逐项等价。现有功耗已满足作者自用需求，没有迁移 Metal 的计划。[实测范围与已知边界](docs/henpri-status.md)
+《HENPRI》已在 M4 MacBook（16 GB）上测试，基本达到原生移植的水平。其他游戏没有测试过。
 
 ## 在 Mac 上开始
 

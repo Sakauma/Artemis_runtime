@@ -1,8 +1,7 @@
-# AGENT.md — artemis-runtime 仓库工作规范
+# Artemis_runtime 引擎维护手册
 
-> 面向在此仓库工作的 AI 代理与人类贡献者。规范源于第一梯队优化
-> （docs/optimization-tier1.md，已全部落地）与项目既有传统。
-> 违反「红线」的改动不予合入。
+这份手册供修改引擎代码时查阅，记录模块分层、宿主接口和回归验证约定。
+示例命令从仓库根目录运行。
 
 ## 1. 项目定位（不可动摇）
 
@@ -11,7 +10,7 @@
   按标题密钥。来源与验证记录应准确可追溯，保留第三方许可证和署名。
 - **行为保持高于一切**：重构的纪律是「纯搬运」——不改判定顺序、不合并条件、
   不做顺手化简。行为等价性由回归测试与真机冒烟背书。
-- 本维护线只以 HENPRI 在 macOS 上的人工可玩性为最终验收基准。上游测试过的其他作品不是本仓库的验证集；[当前状态与边界](docs/henpri-status.md)优先于本文件中带日期的历史记录。
+- 本维护线只以 HENPRI 在 macOS 上的人工可玩性为最终验收基准。上游测试过的其他作品不是本仓库的验证集；[当前状态与边界](henpri-status.md)优先于本文件中带日期的历史记录。
 
 ## 2. 模块分层与依赖方向
 
@@ -108,7 +107,7 @@ jni / host（宿主壳）
 - `save_storage.cpp`：O_EXCL + fsync + rename 原子写管线——**不得以任何
   理由绕过**（直接 ofstream 写存档 = 数据损坏事故）。
 - 原生档导入与本移植回存是两条路径。新槽位默认写 BOWS，其中 field 200 内嵌本项目的 ARCV v2 检查点；旧档继续走各自读入路径。原版 EXE 反读尚未验证。
-- 维护格式时，以[存档语义记录的最新收口章节](docs/vm-save-semantics.md)和相应回归为准。
+- 维护格式时，以[存档语义记录的最新收口章节](vm-save-semantics.md)和相应回归为准。
 
 ## 7. 错误处理与日志
 
@@ -176,15 +175,15 @@ rg 'make_unique<PackManager>|make_unique<LuaEngine>' src  # 只应命中 core/en
 ## 11. 优化路线图状态
 
 - **第一梯队（已完成）**：T1-3 模块解耦 / T1-1 tag 分发表化 /
-  T1-4 pf8 索引化 / T1-2 glyph cache。方案与验收见 docs/optimization-tier1.md。
+  T1-4 pf8 索引化 / T1-2 glyph cache。方案与验收见[第一梯队优化记录](optimization-tier1.md)。
 - **第二梯队（已完成）**：T2-1 EngineContext 装配收敛 / T2-2 Draw 零分配 +
   重绘门控 / T2-3 音频解码移出回调线程。规范见 §12–§14，方案与验收见
-  docs/optimization-tier2.md。
+  [第二梯队优化记录](optimization-tier2.md)。
 - **第三梯队（部分落地）**：T3-2 关键路径测试补齐（19/19，新增 asb_runner/
   save/iet 三套件）、T3-3 vsync（eglSwapInterval + 帧节奏，真机量化待做）、
   T3-1 仅完成 `cmake --install`；**compositor 物理拆分暂缓**——GL 与共享函数
   逐函数交错（`LoadShader` 共享、`CreateTexture`/`SetText` 双实现），需先分类
-  再移动。见 docs/optimization-tier3.md 各节「落地状态」。
+  再移动。见[第三梯队优化记录](optimization-tier3.md)各节「落地状态」。
 - 已知计划偏差（有意为之）：
   - T1-3 验收从「src/script 全目录零 render include」放宽为「头文件零」
     （.cpp 实现层单向使用渲染是合法分层，接口抽象留给 T2-1）；
@@ -317,7 +316,7 @@ rg 'make_unique<PackManager>|make_unique<LuaEngine>' src  # 只应命中 core/en
   核对其 Java 方法描述符、NativeActivity 转发和音频桥所查找的符号，不能只看
   旧 jar 的接口名称。上游仍产出 `libartemis.so`；宿主将其打包为
   `libartemis-clean.so`，不把宿主插件命名写死到引擎构建。
-- `AGENTS.md` 是规范入口，本文件是完整规则。修改平台/宿主边界时同步更新。
+- 根目录的 [AGENTS.md](../AGENTS.md) 是贡献者入口；引擎维护细则集中在本手册。
 - 上游负责引擎语义与可复用平台后端；外部宿主负责窗口、Flutter 纹理、授权和 UI。
   不引入对 NextScene、Flutter 或某个产品的依赖，不在外部重建第二套引擎对象图。
 - CMake 子工程默认只构建库，独立构建保持原默认宿主。图形提供者与音频后端
@@ -330,7 +329,7 @@ rg 'make_unique<PackManager>|make_unique<LuaEngine>' src  # 只应命中 core/en
   构建及必要动态导出。支持的平台只有 Android / macOS / Linux；Windows 与
   OpenHarmony 的代码路径已移除，不要再往回购里加回去。
   `nm` 的符号检查不等于 JNI 行为兼容，Tyranor-Next 和原始壳的 Android
-  设备验证单独记录；已有兼容缺口见 `docs/embedding.md`。
+  设备验证单独记录；已有兼容缺口见[嵌入指南](embedding.md)。
 - 缺 SDK/设备时交付可复现命令和明确未验证项，不得把桩测试或另一平台成功当作通过。
 - 通用修复在上游独立小提交并附合成测试；下游固定已发布 commit，不能依赖
   只存在开发机的 submodule 指针。引擎提交发布后再更新下游指针。

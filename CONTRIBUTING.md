@@ -21,7 +21,7 @@ cmake --build build-test --parallel 4
 ## 改动约定
 
 - 文档或构建入口：从一个新的构建目录照抄命令，说明在哪个平台验证，哪些步骤尚未在真机执行。
-- 引擎行为：先读[代码地图](docs/engine-reference.md)和[分层约定](AGENT.md)。改到哪条行为，就添加相应的合成回归；若影响本作，再记录实机前后差异，不以截图哈希代替实际操作。
+- 引擎行为：先读[代码地图](docs/engine-reference.md)和[引擎维护手册](docs/engine-maintenance.md)。改到哪条行为，就添加相应的合成回归；若影响本作，再记录实机前后差异，不以截图哈希代替实际操作。
 - 渲染与脚本方向保持不变：`src/render/` 不依赖 `src/script/`，脚本公共头不引入渲染实现。共享核心的改动保留既有宿主接口，不引入新的游玩平台承诺。
 - 测试资源自行合成（见 [tests/data](tests/data/README.md)）。以文件格式、接口与可观察行为定义兼容性；不复制无许可的第三方实现。新增第三方组件需登记[来源、用途与许可证](THIRD_PARTY_NOTICES.md)。
 - 对玩家可见的变化更新 [CHANGELOG](CHANGELOG.md) 及相应指南。代码按仓库现有 [GPL v3](LICENSE) 贡献；第三方许可证与游戏权利独立。

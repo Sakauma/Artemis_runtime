@@ -90,7 +90,7 @@
   提升到约 58fps（**不带快照区间**实测；带快照的区间会偏低，不作比较基准）。根因：
   `Compositor::EffectiveTransform` 按 id 线性查找祖先，以及 `PendingTextMs` 对无文字图层也
   计算 `EffectiveRect`。修复为惰性 id 索引 + 变换记忆 + 先排除无文字图层；失效规则写在
-  AGENT.md §14。新增 `tests/compositor_index_regressions.cpp`，以调用计数断言复杂度（含等价与
+  [维护手册 §14](engine-maintenance.md)。新增 `tests/compositor_index_regressions.cpp`，以调用计数断言复杂度（含等价与
   失效用例）。`EmoteScene::Load` 约 4.2s → 约 50ms（图集解码缓存）。这是单机单场景的帧率
   观察，**不是**设备或流畅对话验收。下文 E9 历史记录里“排序键构建中的祖先扫描性能”关注点
   已由本项针对 783 层场景处理，其他场景未测。
@@ -140,7 +140,7 @@
 > 旧临时分析见附录 C；持久证据见 `docs/emote-driver-contract.md` 与槽表。
 >
 > **维护约定**：改动 E-mote 子系统必须先扩 `tests/emote_regressions.cpp` 或
-> `tests/runtime_regressions.cpp`（AGENT.md §8）；物理/网格等无法渲染的行为
+> `tests/runtime_regressions.cpp`（[维护手册 §8](engine-maintenance.md)）；物理/网格等无法渲染的行为
 > 保持显式不实现，不做"假装"。
 
 ## 历史基线（已落地子集，勿重复实现；非当前全部验收）
@@ -173,7 +173,7 @@
 | E11 | `SetColor` RGB tint（colormultiply）/ 模型镜像位 | P2 | 无 | 驱动 `SetColor %d %f %f`、`metadata.mirror` |
 | E12 | `CalcLayerFrameInfo` 是否需要暴露 | P2 | E1 | `0x1000b370` |
 | E13 | 驱动 record/replay 用作差分验证工具 | P3 | Windows 参照环境 | `0x1001ae50` 命令解析 |
-| E14 | 实测游戏与 GL 冒烟矩阵（持续） | P0 | 真机 | AGENT.md §9 |
+| E14 | 实测游戏与 GL 冒烟矩阵（持续） | P0 | 真机 | [维护手册 §9](engine-maintenance.md) |
 | E15 | 同步点与动画结束语义（`syncTime`/`skipToSync`） | P1 | 真实模型 | krkrsdl3 `GenerateAniTree` |
 | E16 | 命中测试（`contains`/`hitTest`、shape/blank 源） | P2 | 真实游戏调用 | krkrsdl3 `EmoteHitFrame` |
 | E17 | 播放状态序列化（`serialize`/`unserialize`） | P3（按需） | 存档系统 | krkrsdl3 `EmotePlayer` |
@@ -828,7 +828,7 @@ diff 通过；不阻塞其他独立项。若重启，仍须满足下方真实会
 | `step()` 驱动 | 逐帧动画推进正常，无双重计时观感 |
 | 复杂模型 | 记录加载期"unsupported E-mote …"日志，回流 E8/E9 |
 
-必跑命令（AGENT.md §9）：
+必跑命令（[维护手册 §9](engine-maintenance.md)）：
 
 ```bash
 cmake -B build-test -DCMAKE_BUILD_TYPE=Release -DARTC_BUILD_TESTS=ON

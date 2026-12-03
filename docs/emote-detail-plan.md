@@ -47,7 +47,7 @@ Mac 真实游戏已观察到自动眨眼并拍到完整闭眼帧（见主计划�
 **增量补记**（完整分层见[主计划“增量补记”](emote-plan.md#execution-ledger)，此处只摘要）：
 - 合成/实现：读档后 say_6+shi_36（783 层，159 层有纹理）Mac 自研内核约 11→58fps（不带快照区间；
   带快照会偏低）。根因 `Compositor::EffectiveTransform` 按 id 线性找祖先、`PendingTextMs` 对无文字图层
-  白算 `EffectiveRect`；修复为惰性 id 索引 + 变换记忆 + 先排除无文字，失效规则见 AGENT.md §14，
+  白算 `EffectiveRect`；修复为惰性 id 索引 + 变换记忆 + 先排除无文字，失效规则见[维护手册 §14](engine-maintenance.md)，
   新增 `tests/compositor_index_regressions.cpp` 以调用计数断言复杂度；`EmoteScene::Load`
   约 4.2s→约 50ms。蒙版缓存缺陷已修（e2bf7ca）。
 - 眨眼（WP1 相关）：闭眼帧多余淡紫新月根因是 `shirome` frameList 中段 type-0（`content=null`）被 `Sample()`
@@ -71,7 +71,7 @@ E6 真实 v2 body 样本、E7 拆分样本、E8 移动端压缩格式样本、E1
 > 「可落到代码与夹具」的工作包（WP0–WP11），每项包含：目标、现状证据、
 > 设计、改动文件、实施步骤、回归夹具、验收标准、风险。
 >
-> **参考实现（只取行为/接口事实，不复制代码，AGENT.md clean-room 约束）**：
+> **参考实现（只取行为/接口事实，不复制代码，[维护手册的独立兼容实现约束](engine-maintenance.md)）**：
 > - `art3m1s-core`（`<local>/github- engine/art3m1s-core`，Artemis 生产宿主）：
 >   `crates/asb-interpreter/src/lua_engine.rs`（**Artemis Lua 契约**）、
 >   `crates/art3m1s-emote`（Rust 实现）、`src/runtime/emote.rs`（集成/眨眼）。

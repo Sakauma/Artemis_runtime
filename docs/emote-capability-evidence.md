@@ -51,7 +51,7 @@
     save0001 哈希前后一致。
 - **性能**：读档后 say_6+shi_36（783 层，159 层有纹理）Mac 约 11→58fps（不带快照区间；单机观察）；
   根因 `Compositor::EffectiveTransform` 线性找祖先与 `PendingTextMs` 对无文字图层算 `EffectiveRect`，
-  已改惰性 id 索引 + 变换记忆 + 先排除无文字（AGENT.md §14，`tests/compositor_index_regressions.cpp`
+  已改惰性 id 索引 + 变换记忆 + 先排除无文字（[维护手册 §14](engine-maintenance.md)，`tests/compositor_index_regressions.cpp`
   用调用计数断言复杂度）。不是设备或官方性能结论。
 - **E14**：Mac 读档复现路径（游戏目录只读 + `--save-dir` 隔离副本；标题约第 1500 帧才可交互；
   点击 `1684,293@1560`、`390,260@1700`、`806,497@1780`，已实测）与隔离存档目录规则见主计划账本。
